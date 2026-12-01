@@ -4,9 +4,18 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log("Final Form Bridge successfully installed!");
 });
 
-function waitForTabComplete(tabId, timeoutMs = 10000) {
+function waitForTabComplete(tabId, timeoutMs = 12000) {
   return new Promise((resolve) => {
     let settled = false;
+
+    const isReady = (tab) =>
+      Boolean(
+        tab &&
+          tab.status === "complete" &&
+          !tab.pendingUrl &&
+          tab.url &&
+          tab.url !== "about:blank",
+      );
 
     const finish = () => {
       if (settled) return;
@@ -18,8 +27,8 @@ function waitForTabComplete(tabId, timeoutMs = 10000) {
 
     const timer = setTimeout(finish, timeoutMs);
 
-    function onUpdated(updatedTabId, changeInfo) {
-      if (updatedTabId === tabId && changeInfo.status === "complete") {
+    function onUpdated(updatedTabId, changeInfo, tab) {
+      if (updatedTabId === tabId && changeInfo.status === "complete" && isReady(tab)) {
         finish();
       }
     }
@@ -27,7 +36,7 @@ function waitForTabComplete(tabId, timeoutMs = 10000) {
     chrome.tabs.onUpdated.addListener(onUpdated);
 
     chrome.tabs.get(tabId, (tab) => {
-      if (chrome.runtime.lastError || !tab || tab.status === "complete") {
+      if (chrome.runtime.lastError || !tab || isReady(tab)) {
         finish();
       }
     });

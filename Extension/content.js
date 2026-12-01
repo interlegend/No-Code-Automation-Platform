@@ -177,6 +177,26 @@ if (!window.__ncapContentScriptLoaded) {
     element.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  async function waitForElement(selector, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const el = document.querySelector(selector);
+      if (el) return el;
+      await sleep(150);
+    }
+    return document.querySelector(selector);
+  }
+
+  async function waitForElements(selector, timeoutMs = 2000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const list = document.querySelectorAll(selector);
+      if (list.length > 0) return list;
+      await sleep(150);
+    }
+    return document.querySelectorAll(selector);
+  }
+
   async function handleContentAction(message) {
     const action = message?.action;
     const selector = message?.payload?.selector;
@@ -190,7 +210,7 @@ if (!window.__ncapContentScriptLoaded) {
     }
 
     if (action === "FIND_ELEMENT") {
-      const matches = document.querySelectorAll(selector);
+      const matches = await waitForElements(selector, 2000);
       const first = matches[0] || null;
       if (first) {
         first.scrollIntoView({ behavior: "instant", block: "center" });
@@ -212,6 +232,7 @@ if (!window.__ncapContentScriptLoaded) {
         found: matches.length > 0,
         count: matches.length,
         selector,
+        pageUrl: window.location.href,
         firstTag: first ? first.tagName : null,
         firstText: first
           ? (first.innerText || first.textContent || "").trim().slice(0, 200)
@@ -219,11 +240,11 @@ if (!window.__ncapContentScriptLoaded) {
       };
     }
 
-    const element = document.querySelector(selector);
+    const element = await waitForElement(selector, 3000);
     if (!element) {
       return {
         ok: false,
-        error: `Element not found for selector: ${selector}`,
+        error: `Element not found for selector "${selector}" on ${window.location.href}`,
       };
     }
 
@@ -237,7 +258,10 @@ if (!window.__ncapContentScriptLoaded) {
       const textPreview = (element.innerText || element.textContent || "")
         .trim()
         .slice(0, 200);
-      element.click();
+      // Trigger click right after sendResponse flushes so link navigations never drop the message channel
+      setTimeout(() => {
+        element.click();
+      }, 30);
       return {
         ok: true,
         selector,
