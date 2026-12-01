@@ -16,7 +16,14 @@ export default defineConfig({
     allowedHosts: 'all',
     proxy: {
       '/api': backendTarget,
-      '/create-automation': backendTarget,
+      '/create-automation': {
+        target: backendTarget,
+        bypass(req) {
+          if (req.method === 'GET' && req.headers.accept?.includes('text/html')) {
+            return req.url;
+          }
+        },
+      },
       '/run-automation': backendTarget,
       '/browser': backendTarget,
     },

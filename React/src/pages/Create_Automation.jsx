@@ -14,21 +14,67 @@ import {
   INITIAL_TEST_NODES,
   INITIAL_TEST_EDGES,
 } from "../utils/initialTestWorkflow.js";
+import { apiFetch } from "../utils/apiClient.js";
 import { ReactFlowProvider, useNodesState, useEdgesState } from "@xyflow/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+
 function Create_Automation({ search, setsearch }) {
+  const [searchParams] = useSearchParams();
+  const requestedWorkflowId = searchParams.get("workflowId");
+
   const [showResults, setShowResults] = useState(false);
+  const [nodes, setNodes, onNodesChange] = useNodesState(
+    requestedWorkflowId ? [] : INITIAL_TEST_NODES,
+  );
+  const [edges, setEdges, onEdgesChange] = useEdgesState(
+    requestedWorkflowId ? [] : INITIAL_TEST_EDGES,
+  );
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_TEST_NODES);
-
-  const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_TEST_EDGES);
+  const [workflowId, setWorkflowId] = useState(requestedWorkflowId || null);
+  const [workflowName, setWorkflowName] = useState("Untitled Automation");
+  const [loadError, setLoadError] = useState("");
 
   const [selectedNode, setSelectedNode] = useState(null);
   const [executionOrder, setExecutionOrder] = useState([]);
   const [variables, setVariables] = useState({});
   const [nodeOutputs, setNodeOutputs] = useState({});
-
   const [displaynodes, setDisplayNodes] = useState([]);
+
+  useEffect(() => {
+    if (!requestedWorkflowId) {
+      return;
+    }
+
+    let cancelled = false;
+    setLoadError("");
+
+    apiFetch(`/api/workflows/${requestedWorkflowId}`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.message || "Unable to load workflow");
+        }
+        return data.workflow;
+      })
+      .then((workflow) => {
+        if (cancelled) return;
+        setNodes(workflow.nodes || []);
+        setEdges(workflow.edges || []);
+        setWorkflowId(workflow.id);
+        setWorkflowName(workflow.name || "Untitled Automation");
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err.message || "Unable to load workflow");
+        setWorkflowId(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requestedWorkflowId, setNodes, setEdges]);
+
   return (
     <div className="flex flex-col w-full h-screen flex-1">
       <Nav2
@@ -36,12 +82,25 @@ function Create_Automation({ search, setsearch }) {
         edges={edges}
         setNodes={setNodes}
         setEdges={setEdges}
+        workflowId={workflowId}
+        setWorkflowId={setWorkflowId}
+        workflowName={workflowName}
+        setWorkflowName={setWorkflowName}
         setDisplayNodes={setDisplayNodes}
         setShowResults={setShowResults}
         setExecutionOrder={setExecutionOrder}
         setVariables={setVariables}
         setNodeOutputs={setNodeOutputs}
       />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="px-4 py-2 bg-red-50 border-b border-red-200 text-red-700 text-sm font-medium"
+        >
+          {loadError}
+        </div>
+      )}
 
       {showResults && (
         <ErrorBoundary onReset={() => setShowResults(false)}>
@@ -55,8 +114,8 @@ function Create_Automation({ search, setsearch }) {
         </ErrorBoundary>
       )}
 
-      <div className=" flex-1 min-h-0 bg-slate-200  flex ">
-        <div className="w-[18%] h-full  bg-white border border-gray-300 flex flex-col gap-4 min-h-0">
+      <div className="flex-1 min-h-0 bg-slate-200 flex">
+        <div className="w-[18%] h-full bg-white border border-gray-300 flex flex-col gap-4 min-h-0">
           <div className="flex justify-between p-3 items-center">
             <div className="flex flex-col gap-1">
               <div className="font-bold">BLOCKS</div>
@@ -83,7 +142,7 @@ function Create_Automation({ search, setsearch }) {
             <Storage />
           </div>
         </div>
-        <div className=" bg-slate-200 border border-gray-300 flex-1 min-w-0 h-full">
+        <div className="bg-slate-200 border border-gray-300 flex-1 min-w-0 h-full">
           <ReactFlowProvider>
             <Flowcanvas
               nodes={nodes}

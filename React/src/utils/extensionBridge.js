@@ -83,14 +83,20 @@ export async function startExtensionRelay() {
   const pollLoop = async () => {
     while (!stopped) {
       try {
-        const res = await fetch("/browser/commands/next");
+        const res = await fetch("/browser/commands/next", {
+          credentials: "include",
+        });
         if (res.ok) {
           const data = await res.json();
           if (data.command) {
             const report = await executeViaExtension(data.command);
             await fetch(`/browser/commands/${data.command.id}/result`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "NCAP",
+              },
               body: JSON.stringify(report),
             });
             continue;
