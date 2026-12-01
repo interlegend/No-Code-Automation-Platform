@@ -10,15 +10,16 @@ import Flowcanvas from '../components/Flowcanvas.jsx'
 import Config from '../components/Config.jsx'
 import Execution_results from '../components/Execution_results.jsx'
 import ErrorBoundary from '../components/ErrorBoundary.jsx'
+import { INITIAL_TEST_NODES, INITIAL_TEST_EDGES } from '../utils/initialTestWorkflow.js'
 import { ReactFlowProvider, useNodesState, useEdgesState } from "@xyflow/react";
 import { useState } from 'react'
 function Create_Automation({ search, setsearch }) {
 
     const [showResults, setShowResults] = useState(false);
 
-    const [nodes, setNodes, onNodesChange] = useNodesState([]);
+    const [nodes, setNodes, onNodesChange] = useNodesState(INITIAL_TEST_NODES);
 
-    const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+    const [edges, setEdges, onEdgesChange] = useEdgesState(INITIAL_TEST_EDGES);
 
     const [selectedNode, setSelectedNode] = useState(null);
     const [executionOrder, setExecutionOrder] = useState([]);
