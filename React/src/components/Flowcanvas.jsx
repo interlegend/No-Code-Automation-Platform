@@ -1,4 +1,4 @@
-import { ReactFlow, Background, Controls, useNodesState, useEdgesState, addEdge, MarkerType, useReactFlow, } from "@xyflow/react"
+import { ReactFlow, Background, Controls, addEdge, MarkerType, useReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import Triggers_nodes from './nodes/Triggers_nodes.jsx';
 import CustomConnectionLine from './CustomConnectionLine.jsx';
@@ -9,11 +9,6 @@ import Data_nodes from './nodes/Data_nodes.jsx';
 import Storage_nodes from './nodes/Storage_nodes.jsx';
 
 
-
-const initialNodes = [];
-
-const initialEdges = [];
-
 const nodeTypes = {
     // Triggers
     start: Triggers_nodes,
@@ -22,12 +17,14 @@ const nodeTypes = {
     webhook: Triggers_nodes,
 
     // Browser
+    target_tab: Browser_nodes,
     openwebsite: Browser_nodes,
     url: Browser_nodes,
     click: Browser_nodes,
     text: Browser_nodes,
     find_element: Browser_nodes,
     read_text: Browser_nodes,
+    extract_data: Browser_nodes,
 
     // Logic
     condition: Logic_nodes,

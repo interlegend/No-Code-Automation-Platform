@@ -106,7 +106,30 @@ function Login() {
           >
             {submitting ? "Signing in..." : "Sign In"}
           </button>
+
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={async () => {
+              setEmail("test@ncap.app");
+              setPassword("Password123!");
+              setError("");
+              setSubmitting(true);
+              try {
+                await login("test@ncap.app", "Password123!");
+                navigate(redirectTo, { replace: true });
+              } catch (err) {
+                setError(err.message || "Unable to sign in");
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+            className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer transition flex items-center justify-center gap-2"
+          >
+            ⚡ Quick Test Login (test@ncap.app)
+          </button>
         </form>
+
 
         <div className="text-sm text-gray-600 flex justify-between items-center pt-2 border-t border-gray-100">
           <span>

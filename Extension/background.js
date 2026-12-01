@@ -177,11 +177,119 @@ async function handleBrowserCommand(cmd) {
     };
   }
 
+  if (cmd.action === "TARGET_TAB") {
+    const {
+      matchType = "URL contains",
+      matchValue = "",
+      strategy = "Most recently used",
+      fallbackUrl = "",
+      focusTab = true,
+    } = cmd.payload || {};
+
+    const allTabs = await chrome.tabs.query({});
+    const eligibleTabs = allTabs.filter(
+      (t) => t.url && !isAppOrRestrictedUrl(t.url),
+    );
+
+    const matchValLower = String(matchValue || "").trim().toLowerCase();
+
+    const matches = eligibleTabs.filter((t) => {
+      const url = String(t.url || "").toLowerCase();
+      const title = String(t.title || "").toLowerCase();
+
+      if (!matchValLower) {
+        return true;
+      }
+
+      if (matchType === "Title contains") {
+        return title.includes(matchValLower);
+      }
+      if (matchType === "Domain equals") {
+        try {
+          const parsed = new URL(t.url);
+          return (
+            parsed.hostname.toLowerCase() === matchValLower ||
+            parsed.host.toLowerCase() === matchValLower
+          );
+        } catch {
+          return false;
+        }
+      }
+      // Default: URL contains
+      return url.includes(matchValLower);
+    });
+
+    let matchedTab = null;
+    if (matches.length > 0) {
+      if (strategy === "First match") {
+        matchedTab = matches[0];
+      } else {
+        // Most recently used: sort by lastAccessed descending
+        matches.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+        matchedTab = matches[0];
+      }
+    }
+
+    if (matchedTab) {
+      if (focusTab) {
+        try {
+          await chrome.tabs.update(matchedTab.id, { active: true });
+          if (matchedTab.windowId != null) {
+            await chrome.windows.update(matchedTab.windowId, { focused: true });
+          }
+        } catch (e) {
+          console.warn("Could not focus tab/window:", e);
+        }
+      }
+
+      return {
+        commandId: cmd.id,
+        status: "success",
+        result: {
+          tabId: matchedTab.id,
+          url: matchedTab.url,
+          title: matchedTab.title,
+          matched: true,
+          createdNew: false,
+        },
+        error: null,
+      };
+    }
+
+    // No match found - check if fallback URL provided
+    if (fallbackUrl && (strategy === "Open fallback URL if missing" || !matches.length)) {
+      const newTab = await chrome.tabs.create({
+        url: fallbackUrl,
+        active: Boolean(focusTab),
+      });
+      await waitForTabComplete(newTab.id, 8000);
+      const fresh = await chrome.tabs.get(newTab.id).catch(() => newTab);
+
+      return {
+        commandId: cmd.id,
+        status: "success",
+        result: {
+          tabId: fresh.id,
+          url: fresh.url || fresh.pendingUrl || fallbackUrl,
+          title: fresh.title || "",
+          matched: false,
+          createdNew: true,
+        },
+        error: null,
+      };
+    }
+
+    throw new Error(
+      `No open browser tab found matching ${matchType} "${matchValue}"`,
+    );
+  }
+
   if (
     cmd.action === "CLICK_ELEMENT" ||
     cmd.action === "ENTER_TEXT" ||
     cmd.action === "FIND_ELEMENT" ||
-    cmd.action === "READ_TEXT"
+    cmd.action === "READ_TEXT" ||
+    cmd.action === "EXTRACT_DATA"
   ) {
     return await runContentScriptCommand(cmd);
   }

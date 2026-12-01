@@ -11,6 +11,7 @@ import {
   reportBrowserResult,
 } from "./browserBridge.js";
 import { initSchema } from "./database/schema.js";
+import db from "./database/database.js";
 import {
   createUser,
   getUserByEmail,
@@ -28,6 +29,10 @@ import {
   updateWorkflow,
   deleteWorkflow,
 } from "./database/workflows.js";
+import {
+  getAllStorageValues,
+  deleteStorageValue,
+} from "./database/kvStorage.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
 import {
   SESSION_COOKIE_NAME,
@@ -46,7 +51,7 @@ const reactDistPath = path.resolve(__dirname, "../React/dist");
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function createApp(options = {}) {
-  initSchema();
+  initSchema(db);
 
   const sessionTtlMs =
     typeof options.sessionTtlMs === "number" && options.sessionTtlMs > 0
@@ -210,7 +215,9 @@ function createApp(options = {}) {
     async (req, res) => {
       const { nodes, edges } = req.body;
       try {
-        const result = await executionEngine(nodes, edges);
+        const result = await executionEngine(nodes, edges, {
+          userId: req.user.id,
+        });
         res.status(200).json({
           status: "ok",
           message: "Graph Successfully executed",
@@ -365,6 +372,43 @@ function createApp(options = {}) {
         res.status(200).json({
           status: "ok",
           message: "Workflow deleted successfully",
+        });
+      } catch (err) {
+        res.status(500).json({
+          status: "error",
+          message: err.message,
+        });
+      }
+    },
+  );
+
+  // PROTECTED USER-SCOPED PERSISTENT STORAGE ROUTES
+  app.get("/api/storage", requireAuth, (req, res) => {
+    try {
+      const items = getAllStorageValues(req.user.id);
+      res.status(200).json({
+        status: "ok",
+        items,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.delete(
+    "/api/storage/:key",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const result = deleteStorageValue(req.user.id, req.params.key);
+        res.status(200).json({
+          status: "ok",
+          message: `Storage key "${req.params.key}" deleted`,
+          changes: result.changes,
         });
       } catch (err) {
         res.status(500).json({

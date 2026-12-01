@@ -198,11 +198,13 @@ function Nav2({
   };
 
   const BROWSER_NODE_TYPES = new Set([
+    "target_tab",
     "openwebsite",
     "click",
     "text",
     "find_element",
     "read_text",
+    "extract_data",
   ]);
 
   const run = async () => {

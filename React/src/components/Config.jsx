@@ -44,7 +44,7 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                         <select
                             value={field.value}
                             onChange={(e) => updateFieldValue(key, e.target.value)}
-                            className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
+                            className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
                         >
                             {field.options && field.options.map((opt) => (
                                 <option key={opt} value={opt}>
@@ -52,11 +52,22 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                                 </option>
                             ))}
                         </select>
+                    ) : field.type === "checkbox" || field.type === "boolean" ? (
+                        <label className="flex items-center gap-2 cursor-pointer mt-1 py-1">
+                            <input
+                                type="checkbox"
+                                checked={Boolean(field.value)}
+                                onChange={(e) => updateFieldValue(key, e.target.checked)}
+                                className="w-4 h-4 text-indigo-600 rounded border-gray-300 cursor-pointer"
+                            />
+                            <span className="text-sm text-gray-700 select-none">
+                                {field.helpText || field.label || key}
+                            </span>
+                        </label>
                     ) : (
-
                         <input
                             type={field.type || "text"}
-                            value={field.value}
+                            value={field.value ?? ""}
                             onChange={(e) => updateFieldValue(key, e.target.value)}
                             className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
                             placeholder={`Enter ${field.label || key}...`}

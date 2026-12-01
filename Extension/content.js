@@ -409,6 +409,204 @@ if (
       };
     }
 
+    if (action === "EXTRACT_DATA") {
+      const mode = message?.payload?.mode || "Single Text";
+      const attributeName = String(message?.payload?.attributeName || "").trim();
+      const firstRowHeader = message?.payload?.firstRowHeader !== false;
+
+      if (mode === "Table (Structured Rows)") {
+        const tableCandidate = await waitForElement(selector, 3500);
+        if (!tableCandidate) {
+          return {
+            ok: false,
+            error: `Table not found for selector "${selector}" on ${window.location.href}`,
+          };
+        }
+
+        const tableEl =
+          tableCandidate.tagName?.toLowerCase() === "table"
+            ? tableCandidate
+            : tableCandidate.closest("table") || tableCandidate;
+
+        tableEl.scrollIntoView({ behavior: "instant", block: "center" });
+        const { rect } = await moveCursorToElement(tableEl);
+
+        const rowEls = Array.from(tableEl.querySelectorAll("tr"));
+        if (rowEls.length === 0) {
+          return {
+            ok: true,
+            mode,
+            selector,
+            table: [],
+            rowCount: 0,
+            headers: [],
+          };
+        }
+
+        let headerRow =
+          tableEl.querySelector("thead tr") || (firstRowHeader ? rowEls[0] : null);
+        let headerCells = headerRow
+          ? Array.from(headerRow.querySelectorAll("th, td"))
+          : [];
+        let headers = [];
+
+        if (headerCells.length > 0) {
+          headers = headerCells.map((cell, idx) => {
+            const raw = (cell.innerText || cell.textContent || "").trim();
+            const clean = raw
+              .toLowerCase()
+              .replace(/%/g, "pct")
+              .replace(/[^a-z0-9]+/g, "_")
+              .replace(/^_+|_+$/g, "");
+            return clean || `column_${idx + 1}`;
+          });
+        }
+
+        const dataRows =
+          firstRowHeader && headerRow === rowEls[0]
+            ? rowEls.slice(1)
+            : rowEls.filter((r) => r !== headerRow);
+
+        const tableData = [];
+        for (let r = 0; r < dataRows.length; r++) {
+          const cells = Array.from(dataRows[r].querySelectorAll("td, th"));
+          if (cells.length === 0) continue;
+
+          if (headers.length === 0) {
+            headers = cells.map((_, idx) => `column_${idx + 1}`);
+          }
+
+          const rowObj = {};
+          cells.forEach((cell, idx) => {
+            const colKey = headers[idx] || `column_${idx + 1}`;
+            const rawText = (cell.innerText || cell.textContent || "").trim();
+            rowObj[colKey] = rawText;
+
+            const numMatch = rawText.match(/^-?[\d,]+(\.\d+)?/);
+            if (numMatch) {
+              const parsedNum = parseFloat(numMatch[0].replace(/,/g, ""));
+              if (!Number.isNaN(parsedNum)) {
+                rowObj[`${colKey}_num`] = parsedNum;
+              }
+            }
+          });
+          tableData.push(rowObj);
+        }
+
+        showHighlightBox(rect, "#059669", `Extracted ${tableData.length} rows`);
+        await sleep(300);
+
+        return {
+          ok: true,
+          mode,
+          selector,
+          table: tableData,
+          rowCount: tableData.length,
+          headers,
+        };
+      }
+
+      if (mode === "List (All Matches)") {
+        const matches = await waitForElements(selector, 3500);
+        if (matches.length === 0) {
+          return {
+            ok: false,
+            error: `No elements found for list selector "${selector}" on ${window.location.href}`,
+          };
+        }
+
+        const first = pickBestElement(matches);
+        first.scrollIntoView({ behavior: "instant", block: "center" });
+        const { rect } = await moveCursorToElement(first);
+
+        const list = matches.map((el) => {
+          const tag = el.tagName?.toLowerCase();
+          const raw =
+            tag === "input" || tag === "textarea" || tag === "select"
+              ? (el.value ?? "")
+              : el.innerText || el.textContent || "";
+          return String(raw).trim();
+        });
+
+        showHighlightBox(rect, "#059669", `Extracted ${list.length} items`);
+        await sleep(300);
+
+        return {
+          ok: true,
+          mode,
+          selector,
+          list,
+          count: list.length,
+        };
+      }
+
+      if (mode === "Attribute") {
+        if (!attributeName) {
+          return {
+            ok: false,
+            error: "Attribute name is required for Attribute extraction",
+          };
+        }
+        const element = await waitForElement(selector, 3500);
+        if (!element) {
+          return {
+            ok: false,
+            error: `Element not found for selector "${selector}" on ${window.location.href}`,
+          };
+        }
+
+        element.scrollIntoView({ behavior: "instant", block: "center" });
+        const { rect } = await moveCursorToElement(element);
+
+        const attrValue =
+          element.getAttribute(attributeName) || element[attributeName] || "";
+        const valStr = String(attrValue).trim();
+
+        showHighlightBox(
+          rect,
+          "#059669",
+          `@${attributeName}: "${valStr.slice(0, 20)}"`,
+        );
+        await sleep(300);
+
+        return {
+          ok: true,
+          mode,
+          selector,
+          attributeName,
+          value: valStr,
+        };
+      }
+
+      // Default: Single Text
+      const element = await waitForElement(selector, 3500);
+      if (!element) {
+        return {
+          ok: false,
+          error: `Element not found for selector "${selector}" on ${window.location.href}`,
+        };
+      }
+
+      element.scrollIntoView({ behavior: "instant", block: "center" });
+      const { rect } = await moveCursorToElement(element);
+      const tag = element.tagName?.toLowerCase();
+      const rawText =
+        tag === "input" || tag === "textarea" || tag === "select"
+          ? (element.value ?? "")
+          : element.innerText || element.textContent || "";
+      const text = String(rawText).trim();
+
+      showHighlightBox(rect, "#059669", `Text: "${text.slice(0, 25)}"`);
+      await sleep(300);
+
+      return {
+        ok: true,
+        mode: "Single Text",
+        selector,
+        text,
+      };
+    }
+
     return { ok: false, error: `Unsupported content action: ${action}` };
   }
 
