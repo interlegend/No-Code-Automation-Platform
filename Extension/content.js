@@ -1,5 +1,7 @@
-if (!window.__ncapContentScriptLoaded) {
-  window.__ncapContentScriptLoaded = true;
+if (
+  !window.__ncapMessageListener ||
+  !chrome?.runtime?.onMessage?.hasListener?.(window.__ncapMessageListener)
+) {
   console.log("Final Form content script loaded!");
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -103,10 +105,18 @@ if (!window.__ncapContentScriptLoaded) {
     if (labelText) {
       badge = document.createElement("div");
       badge.textContent = labelText;
+      const badgeTop =
+        rect.top >= 36
+          ? rect.top - 28
+          : Math.min(window.innerHeight - 32, rect.bottom + 6);
+      const badgeLeft = Math.max(
+        8,
+        Math.min(rect.left, Math.max(8, window.innerWidth - 290)),
+      );
       Object.assign(badge.style, {
         position: "fixed",
-        left: `${Math.max(8, rect.left)}px`,
-        top: `${Math.max(8, rect.top - 28)}px`,
+        left: `${badgeLeft}px`,
+        top: `${badgeTop}px`,
         backgroundColor: color,
         color: "#FFFFFF",
         fontFamily: "system-ui, -apple-system, sans-serif",
@@ -157,12 +167,45 @@ if (!window.__ncapContentScriptLoaded) {
     setTimeout(() => ripple.remove(), 480);
   }
 
+  function isElementVisible(el) {
+    if (!el || typeof el.getBoundingClientRect !== "function") return false;
+    const style = window.getComputedStyle(el);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.opacity === "0"
+    ) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function safeQuerySelectorAll(selector) {
+    try {
+      return Array.from(document.querySelectorAll(selector));
+    } catch {
+      throw new Error(
+        `Invalid CSS selector "${selector}". Use a valid CSS selector like "p", "h1", "#id", ".class", or "input[name='q']".`,
+      );
+    }
+  }
+
+  function pickBestElement(matches) {
+    if (!matches || matches.length === 0) return null;
+    return matches.find(isElementVisible) || matches[0];
+  }
+
   function setNativeInputValue(element, value) {
     const tag = element.tagName?.toLowerCase();
     const proto =
       tag === "textarea"
         ? window.HTMLTextAreaElement?.prototype
-        : window.HTMLInputElement?.prototype;
+        : tag === "select"
+          ? window.HTMLSelectElement?.prototype
+          : tag === "input"
+            ? window.HTMLInputElement?.prototype
+            : null;
     const descriptor = proto
       ? Object.getOwnPropertyDescriptor(proto, "value")
       : null;
@@ -173,74 +216,109 @@ if (!window.__ncapContentScriptLoaded) {
       element.value = value;
     }
 
-    element.dispatchEvent(new Event("input", { bubbles: true }));
+    try {
+      element.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: value,
+        }),
+      );
+    } catch {
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    }
     element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
   }
 
-  async function waitForElement(selector, timeoutMs = 3000) {
+  async function waitForElement(selector, timeoutMs = 3500) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const el = document.querySelector(selector);
-      if (el) return el;
+      const matches = safeQuerySelectorAll(selector);
+      const best = pickBestElement(matches);
+      if (best) return best;
       await sleep(150);
     }
-    return document.querySelector(selector);
+    return pickBestElement(safeQuerySelectorAll(selector));
   }
 
-  async function waitForElements(selector, timeoutMs = 2000) {
+  async function waitForElements(selector, timeoutMs = 2500) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const list = document.querySelectorAll(selector);
+      const list = safeQuerySelectorAll(selector);
       if (list.length > 0) return list;
       await sleep(150);
     }
-    return document.querySelectorAll(selector);
+    return safeQuerySelectorAll(selector);
+  }
+
+  function triggerElementClick(element) {
+    if (typeof element.click === "function") {
+      element.click();
+      return;
+    }
+    element.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+      }),
+    );
   }
 
   async function handleContentAction(message) {
     const action = message?.action;
-    const selector = message?.payload?.selector;
+    const rawSelector = message?.payload?.selector;
+    const selector =
+      typeof rawSelector === "string" ? rawSelector.trim() : "";
 
     if (action === "GET_PAGE_TITLE") {
       return { ok: true, title: document.title };
     }
 
-    if (!selector || typeof selector !== "string") {
+    if (!selector) {
       return { ok: false, error: "Element selector is required" };
     }
 
     if (action === "FIND_ELEMENT") {
-      const matches = await waitForElements(selector, 2000);
-      const first = matches[0] || null;
-      if (first) {
-        first.scrollIntoView({ behavior: "instant", block: "center" });
-        const { rect } = await moveCursorToElement(first);
-        showHighlightBox(
-          rect,
-          "#2563EB",
-          `Found (${matches.length}): ${selector}`,
-        );
-        Array.from(matches)
-          .slice(1, 5)
-          .forEach((el) => {
-            showHighlightBox(el.getBoundingClientRect(), "#2563EB", null);
-          });
-        await sleep(300);
+      const matches = await waitForElements(selector, 2500);
+      if (matches.length === 0) {
+        return {
+          ok: false,
+          error: `Element not found for selector "${selector}" on ${window.location.href}`,
+        };
       }
+
+      const first = pickBestElement(matches);
+      first.scrollIntoView({ behavior: "instant", block: "center" });
+      const { rect } = await moveCursorToElement(first);
+      showHighlightBox(
+        rect,
+        "#2563EB",
+        `Found (${matches.length}): ${selector}`,
+      );
+      matches
+        .filter((el) => el !== first && isElementVisible(el))
+        .slice(0, 4)
+        .forEach((el) => {
+          showHighlightBox(el.getBoundingClientRect(), "#2563EB", null);
+        });
+      await sleep(300);
+
       return {
         ok: true,
-        found: matches.length > 0,
+        found: true,
         count: matches.length,
         selector,
         pageUrl: window.location.href,
-        firstTag: first ? first.tagName : null,
-        firstText: first
-          ? (first.innerText || first.textContent || "").trim().slice(0, 200)
-          : null,
+        firstTag: first.tagName,
+        firstText: (first.innerText || first.textContent || "")
+          .trim()
+          .slice(0, 200),
       };
     }
 
-    const element = await waitForElement(selector, 3000);
+    const element = await waitForElement(selector, 3500);
     if (!element) {
       return {
         ok: false,
@@ -260,7 +338,7 @@ if (!window.__ncapContentScriptLoaded) {
         .slice(0, 200);
       // Trigger click right after sendResponse flushes so link navigations never drop the message channel
       setTimeout(() => {
-        element.click();
+        triggerElementClick(element);
       }, 30);
       return {
         ok: true,
@@ -272,32 +350,50 @@ if (!window.__ncapContentScriptLoaded) {
 
     if (action === "ENTER_TEXT") {
       const text = String(message?.payload?.text ?? "");
-      element.scrollIntoView({ behavior: "instant", block: "center" });
-      const { rect } = await moveCursorToElement(element);
+      let targetInput = element;
+      const tag = targetInput.tagName?.toLowerCase();
+      if (
+        tag !== "input" &&
+        tag !== "textarea" &&
+        tag !== "select" &&
+        !targetInput.isContentEditable
+      ) {
+        const nested = targetInput.querySelector(
+          'input, textarea, select, [contenteditable="true"]',
+        );
+        if (nested) {
+          targetInput = nested;
+        }
+      }
+
+      targetInput.scrollIntoView({ behavior: "instant", block: "center" });
+      const { rect } = await moveCursorToElement(targetInput);
       showHighlightBox(rect, "#D97706", `Typing: "${text.slice(0, 25)}"`);
-      element.focus();
-      if ("value" in element) {
-        setNativeInputValue(element, text);
+      targetInput.focus?.();
+      if ("value" in targetInput) {
+        setNativeInputValue(targetInput, text);
       } else {
-        element.textContent = text;
-        element.dispatchEvent(new Event("input", { bubbles: true }));
+        targetInput.textContent = text;
+        targetInput.dispatchEvent(new Event("input", { bubbles: true }));
+        targetInput.dispatchEvent(new Event("change", { bubbles: true }));
       }
       await sleep(250);
       return {
         ok: true,
         selector,
-        tagName: element.tagName,
+        tagName: targetInput.tagName,
         enteredText: text,
       };
     }
 
     if (action === "READ_TEXT") {
       element.scrollIntoView({ behavior: "instant", block: "center" });
-      const extracted = (
-        element.innerText ||
-        element.textContent ||
-        ("value" in element ? String(element.value) : "")
-      ).trim();
+      const tag = element.tagName?.toLowerCase();
+      const rawText =
+        tag === "input" || tag === "textarea" || tag === "select"
+          ? (element.value ?? "")
+          : element.innerText || element.textContent || "";
+      const extracted = String(rawText).trim();
       const { rect } = await moveCursorToElement(element);
       showHighlightBox(
         rect,
@@ -316,7 +412,7 @@ if (!window.__ncapContentScriptLoaded) {
     return { ok: false, error: `Unsupported content action: ${action}` };
   }
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  window.__ncapMessageListener = (message, sender, sendResponse) => {
     handleContentAction(message)
       .then((res) => sendResponse(res))
       .catch((err) => {
@@ -327,5 +423,7 @@ if (!window.__ncapContentScriptLoaded) {
       });
 
     return true;
-  });
+  };
+
+  chrome.runtime.onMessage.addListener(window.__ncapMessageListener);
 }

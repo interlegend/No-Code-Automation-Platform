@@ -4,7 +4,23 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log("Final Form Bridge successfully installed!");
 });
 
-function waitForTabComplete(tabId, timeoutMs = 6000) {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function isAppOrRestrictedUrl(url = "") {
+  return (
+    !url ||
+    url.startsWith("chrome://") ||
+    url.startsWith("chrome-extension://") ||
+    url.startsWith("edge://") ||
+    url.startsWith("about:") ||
+    url.includes("aistudio.google.com") ||
+    url.includes("ais-dev-") ||
+    url.includes("ais-pre-") ||
+    url.startsWith("http://localhost:3000")
+  );
+}
+
+function waitForTabComplete(tabId, timeoutMs = 8000) {
   return new Promise((resolve) => {
     let settled = false;
 
@@ -58,16 +74,14 @@ async function resolveTargetTab(tabId) {
       (t) =>
         t.active &&
         t.url &&
-        !t.url.startsWith("chrome://") &&
-        !t.url.startsWith("chrome-extension://") &&
-        !t.url.includes("aistudio.google.com"),
+        /^https?:\/\//i.test(t.url) &&
+        !isAppOrRestrictedUrl(t.url),
     ) ||
     tabs.find(
       (t) =>
         t.url &&
         /^https?:\/\//i.test(t.url) &&
-        !t.url.includes("aistudio.google.com") &&
-        !t.url.includes("ais-dev-"),
+        !isAppOrRestrictedUrl(t.url),
     );
 
   if (!candidate) {
@@ -80,12 +94,30 @@ async function resolveTargetTab(tabId) {
 
 async function runContentScriptCommand(cmd) {
   const targetTab = await resolveTargetTab(cmd.payload?.tabId);
-  await waitForTabComplete(targetTab.id, 3000);
+  await waitForTabComplete(targetTab.id, 4000);
 
-  await chrome.scripting.executeScript({
-    target: { tabId: targetTab.id },
-    files: ["content.js"],
-  });
+  const freshTab = await chrome.tabs.get(targetTab.id).catch(() => targetTab);
+  if (
+    freshTab?.url &&
+    (freshTab.url.startsWith("chrome://") ||
+      freshTab.url.startsWith("chrome-extension://") ||
+      freshTab.url.startsWith("edge://"))
+  ) {
+    throw new Error(
+      `Cannot automate browser-internal page (${freshTab.url}). Open a regular http/https website first.`,
+    );
+  }
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      files: ["content.js"],
+    });
+  } catch (err) {
+    throw new Error(
+      `Cannot access page "${freshTab?.url || "unknown"}": ${err?.message || "script injection failed"}`,
+    );
+  }
 
   const response = await chrome.tabs.sendMessage(targetTab.id, {
     action: cmd.action,
@@ -96,12 +128,23 @@ async function runContentScriptCommand(cmd) {
     throw new Error(response?.error || `Action ${cmd.action} failed`);
   }
 
+  let latestTab = freshTab;
+  if (cmd.action === "CLICK_ELEMENT") {
+    // Give element.click() a brief moment to trigger navigation if it's a link, then wait for load
+    await sleep(180);
+    latestTab = await chrome.tabs.get(targetTab.id).catch(() => freshTab);
+    if (latestTab && latestTab.status === "loading") {
+      await waitForTabComplete(targetTab.id, 6000);
+      latestTab = await chrome.tabs.get(targetTab.id).catch(() => latestTab);
+    }
+  }
+
   return {
     commandId: cmd.id,
     status: "success",
     result: {
       tabId: targetTab.id,
-      url: targetTab.url,
+      url: latestTab?.url || targetTab.url,
       ...response,
     },
     error: null,
@@ -120,7 +163,7 @@ async function handleBrowserCommand(cmd) {
     }
 
     const tab = await chrome.tabs.create({ url });
-    await waitForTabComplete(tab.id);
+    await waitForTabComplete(tab.id, 8000);
     const updatedTab = await chrome.tabs.get(tab.id).catch(() => tab);
 
     return {

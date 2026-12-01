@@ -18,22 +18,46 @@ async function executionEngine(nodes, edges) {
 
   let executionOrder = [];
 
+  const interpolateVariables = (rawValue, context) => {
+    const str = String(rawValue ?? "");
+    return str.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, varName) => {
+      if (context.variables.has(varName)) {
+        return String(context.variables.get(varName));
+      }
+      return match;
+    });
+  };
+
+  const updateActiveTab = (context, res) => {
+    if (res?.result?.tabId != null) {
+      context.browser.activeTabId = res.result.tabId;
+    }
+  };
+
   const openWebsite = async (current, context) => {
-    const url = current.data?.config?.url?.value?.trim();
+    let url = current.data?.config?.url?.value?.trim();
     if (!url) {
       throw new Error("Website URL is required");
+    }
+    if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(url)) {
+      if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)(:\d+)?(\/.*)?$/i.test(url)) {
+        url = `https://${url}`;
+      } else {
+        throw new Error("Website URL must start with http:// or https://");
+      }
     }
     if (!/^https?:\/\//i.test(url)) {
       throw new Error("Website URL must start with http:// or https://");
     }
-    const payload = {
-      url: url,
-    };
-    const res = await executeBrowserCommand("OPEN_URL", payload);
-    if (res?.result?.tabId != null) {
-      context.browser.activeTabId = res.result.tabId;
+    try {
+      new URL(url);
+    } catch {
+      throw new Error(`Invalid Website URL: ${url}`);
     }
-    context.nodeOutputs.set(current.id, res);
+
+    const res = await executeBrowserCommand("OPEN_URL", { url });
+    updateActiveTab(context, res);
+    context.nodeOutputs.set(current.id, res.result);
     return res;
   };
 
@@ -46,13 +70,15 @@ async function executionEngine(nodes, edges) {
       selector,
       tabId: context.browser.activeTabId,
     });
+    updateActiveTab(context, res);
     context.nodeOutputs.set(current.id, res.result);
     return res;
   };
 
   const enterText = async (current, context) => {
     const selector = current.data?.config?.targetelement?.value?.trim();
-    const text = current.data?.config?.text?.value ?? "";
+    const rawText = current.data?.config?.text?.value ?? "";
+    const text = interpolateVariables(rawText, context);
     if (!selector) {
       throw new Error("Element Selector is required for Text");
     }
@@ -61,6 +87,7 @@ async function executionEngine(nodes, edges) {
       text,
       tabId: context.browser.activeTabId,
     });
+    updateActiveTab(context, res);
     context.nodeOutputs.set(current.id, res.result);
     return res;
   };
@@ -74,6 +101,7 @@ async function executionEngine(nodes, edges) {
       selector,
       tabId: context.browser.activeTabId,
     });
+    updateActiveTab(context, res);
     context.nodeOutputs.set(current.id, res.result);
     return res;
   };
@@ -88,6 +116,7 @@ async function executionEngine(nodes, edges) {
       selector,
       tabId: context.browser.activeTabId,
     });
+    updateActiveTab(context, res);
     const extractedText = res?.result?.text ?? "";
     if (varName) {
       context.variables.set(varName, extractedText);

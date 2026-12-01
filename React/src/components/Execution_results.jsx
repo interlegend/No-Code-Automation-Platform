@@ -21,35 +21,36 @@ function Execution_results({ onClose, Executionorder = [], variables = {}, nodeO
     const stats = [
         {
             id: 1,
-            value: '4',
+            value: String(Executionorder.length),
             label: 'Nodes Executed',
             icon: <img src={play} className="h-10 w-10" />,
             iconBg: 'bg-purple-50',
         },
         {
             id: 2,
-            value: '3',
+            value: String(Math.max(0, Executionorder.length - 1)),
             label: 'Edges Traversed',
             icon: <img src={play} className="h-10 w-10" />,
             iconBg: 'bg-blue-50',
         },
         {
             id: 3,
-            value: '2',
+            value: String(Object.keys(variables || {}).length),
             label: 'Variables Created',
             icon: <img src={play} className="h-10 w-10" />,
             iconBg: 'bg-indigo-50',
         },
         {
             id: 4,
-            value: '0.02s',
-            label: 'Execution Time',
+            value: String(Object.keys(nodeOutputs || {}).length),
+            label: 'Node Outputs',
             icon: <img src={play} className="h-10 w-10" />,
             iconBg: 'bg-red-50',
         },
     ];
 
     const [selectedNode, setSelectedNode] = useState({});
+    const [executedAt] = useState(() => new Date().toLocaleTimeString());
 
     const findNode = (nodeid) => {
         setSelectedNode((displaynodes || []).find((n) => n.id === nodeid) || {});
@@ -90,7 +91,7 @@ function Execution_results({ onClose, Executionorder = [], variables = {}, nodeO
                         <div className="flex flex-col gap-2 ">
                             <div className="px-2 py-1 bg-green-200 text-green-600 rounded-full font-semibold full text-sm w-fit self-end">Success
                             </div>
-                            <h1>Executed at 12:52PM.24 April 2025</h1>
+                            <h1>Executed at {executedAt}</h1>
                         </div>
                         <button className="font-semibold text-xl border-transparent-2 shadow-md p-2 hover:bg-gray-100 hover:cursor-pointer" onClick={onClose}>X</button>
                         <br />

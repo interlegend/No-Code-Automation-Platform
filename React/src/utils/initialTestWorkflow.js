@@ -42,7 +42,7 @@ export const INITIAL_TEST_NODES = [
         targetelement: {
           label: "Element Selector",
           type: "text",
-          value: "h1",
+          value: "p",
         },
       },
     },
@@ -59,7 +59,7 @@ export const INITIAL_TEST_NODES = [
         targetelement: {
           label: "Element Selector",
           type: "text",
-          value: "h1",
+          value: "p",
         },
         variable_name: {
           label: "Save Result As Variable",

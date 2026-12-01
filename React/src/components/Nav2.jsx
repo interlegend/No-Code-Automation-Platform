@@ -20,10 +20,27 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
         console.log("Result:", result);
     }
 
+    const BROWSER_NODE_TYPES = new Set([
+        "openwebsite",
+        "click",
+        "text",
+        "find_element",
+        "read_text",
+    ]);
+
     const run = async () => {
         if (isRunning) return;
+        const usesBrowserNodes = (nodes || []).some((n) => BROWSER_NODE_TYPES.has(n?.type));
         setIsRunning(true);
         const relay = await startExtensionRelay();
+        if (usesBrowserNodes && !relay.connected) {
+            relay.stop();
+            setIsRunning(false);
+            alert(
+                "❌ Final Form Bridge Chrome Extension was not detected on this tab.\n\nPlease make sure the extension is enabled and reloaded in chrome://extensions, then refresh this page and try again."
+            );
+            return;
+        }
         try {
             const data = { nodes, edges };
             const response = await fetch("/run-automation",

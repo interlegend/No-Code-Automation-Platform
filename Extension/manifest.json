@@ -19,6 +19,7 @@
     {
       "matches": [
         "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
+        "https://ais-pre-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
         "http://localhost:3000/*"
       ],
       "js": ["bridgeContent.js"],

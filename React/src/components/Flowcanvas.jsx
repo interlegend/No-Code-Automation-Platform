@@ -74,8 +74,14 @@ function Flowcanvas({
     const handleDrop = (event) => {
         event.preventDefault();
         const data = event.dataTransfer.getData("Drag");
-        const item = JSON.parse(data);
-        console.log(item);
+        if (!data) return;
+        let item;
+        try {
+            item = JSON.parse(data);
+        } catch {
+            return;
+        }
+        if (!item || !item.type) return;
 
         const position = screenToFlowPosition({
             x: event.clientX,

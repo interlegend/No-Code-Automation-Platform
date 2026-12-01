@@ -7,6 +7,28 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
         setSelectedNode(null);
     }
 
+    function updateFieldValue(key, newValue) {
+        const updatedNode = {
+            ...selectedNode,
+            data: {
+                ...selectedNode.data,
+                config: {
+                    ...selectedNode.data.config,
+                    [key]: {
+                        ...selectedNode.data.config[key],
+                        value: newValue,
+                    },
+                },
+            },
+        };
+        setSelectedNode(updatedNode);
+        if (setNodes) {
+            setNodes((Nodes) =>
+                Nodes.map((node) => (node.id === selectedNode.id ? updatedNode : node))
+            );
+        }
+    }
+
     const fields = [];
     if (selectedNode.data?.config) {
         for (const key in selectedNode.data.config) {
@@ -21,15 +43,7 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                     {field.type === "dropdown" ? (
                         <select
                             value={field.value}
-                            onChange={(e) => {
-                                field.value = e.target.value;
-                                setSelectedNode({ ...selectedNode });
-                                if (setNodes) {
-                                    setNodes((Nodes) =>
-                                        Nodes.map((node) => (node.id === selectedNode.id ? { ...selectedNode } : node))
-                                    );
-                                }
-                            }}
+                            onChange={(e) => updateFieldValue(key, e.target.value)}
                             className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
                         >
                             {field.options && field.options.map((opt) => (
@@ -43,15 +57,7 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                         <input
                             type={field.type || "text"}
                             value={field.value}
-                            onChange={(e) => {
-                                field.value = e.target.value;
-                                setSelectedNode({ ...selectedNode });
-                                if (setNodes) {
-                                    setNodes((Nodes) =>
-                                        Nodes.map((node) => (node.id === selectedNode.id ? { ...selectedNode } : node))
-                                    );
-                                }
-                            }}
+                            onChange={(e) => updateFieldValue(key, e.target.value)}
                             className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
                             placeholder={`Enter ${field.label || key}...`}
                         />
