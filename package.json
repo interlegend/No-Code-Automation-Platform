@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "npm run build:frontend && node Backend/index.js",
     "build": "npm run build:frontend",
-    "build:frontend": "cd React && ./node_modules/.bin/vite build",
+    "build:frontend": "cd React && node ./node_modules/vite/bin/vite.js build",
     "start": "node Backend/index.js",
     "lint": "cd React && ./node_modules/.bin/oxlint"
   }

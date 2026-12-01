@@ -16,7 +16,7 @@ function isAppOrRestrictedUrl(url = "") {
     url.includes("aistudio.google.com") ||
     url.includes("ais-dev-") ||
     url.includes("ais-pre-") ||
-    url.startsWith("http://localhost:3000")
+    /^https?:\/\/(localhost|127\.0\.0\.1):(3000|3001|5173)(\/|$)/i.test(url)
   );
 }
 
