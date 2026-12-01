@@ -23,79 +23,177 @@ function Nav2({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  // Save modal state
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [overwriteTarget, setOverwriteTarget] = useState(null);
+
+  // Load modal state
+  const [showLoadModal, setShowLoadModal] = useState(false);
+  const [savedWorkflows, setSavedWorkflows] = useState([]);
+  const [isLoadingList, setIsLoadingList] = useState(false);
+  const [loadingWorkflowId, setLoadingWorkflowId] = useState(null);
+  const [loadError, setLoadError] = useState("");
+
+  // Non-blocking status / error banner (works cleanly inside iframes)
+  const [feedback, setFeedback] = useState(null);
+
+  const showFeedback = (type, message) => {
+    setFeedback({ type, message });
+  };
+
   const handleLogout = async () => {
     navigate("/login", { replace: true });
     await logout();
   };
 
-  const save = async () => {
+  const openSaveModal = () => {
+    setSaveNameInput(
+      workflowName && workflowName !== "Untitled Automation" ? workflowName : "",
+    );
+    setSaveError("");
+    setOverwriteTarget(null);
+    setShowSaveModal(true);
+  };
+
+  const performSave = async (trimmedName, targetWorkflowId) => {
+    const data = {
+      name: trimmedName,
+      nodes,
+      edges,
+    };
+
+    const url = targetWorkflowId
+      ? `/api/workflows/${targetWorkflowId}`
+      : "/api/workflows";
+
+    const response = await apiFetch(url, {
+      method: targetWorkflowId ? "PUT" : "POST",
+      body: JSON.stringify(data),
+    });
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result.message || `Save failed (${response.status})`);
+    }
+
+    const savedId = targetWorkflowId || result.workflowId;
+    setWorkflowId(savedId);
+    setWorkflowName(trimmedName);
+    setShowSaveModal(false);
+    setOverwriteTarget(null);
+    showFeedback("success", `"${trimmedName}" saved successfully!`);
+  };
+
+  const handleSaveSubmit = async (e) => {
+    e.preventDefault();
+    const trimmedName = saveNameInput.trim();
+    if (!trimmedName) {
+      setSaveError("Please enter a workflow name.");
+      return;
+    }
+
+    setSaveError("");
+    setIsSaving(true);
     try {
-      const name = prompt(
-        "Enter workflow name:",
-        workflowName && workflowName !== "Untitled Automation"
-          ? workflowName
-          : "",
-      );
-
-      if (!name || !name.trim()) return;
-
-      const trimmedName = name.trim();
-
-      // Check whether this authenticated user already has a workflow with the same name
       const listResponse = await apiFetch("/api/workflows");
-      const listResult = await listResponse.json();
-
+      const listResult = await listResponse.json().catch(() => ({}));
       if (!listResponse.ok) {
-        throw new Error(listResult.message);
+        throw new Error(
+          listResult.message || `Failed to check workflows (${listResponse.status})`,
+        );
       }
 
-      const existingWorkflow = listResult.workflows.find(
+      const existingWorkflow = (listResult.workflows || []).find(
         (workflow) => workflow.name.toLowerCase() === trimmedName.toLowerCase(),
       );
 
-      let targetWorkflowId = workflowId;
+      if (existingWorkflow && existingWorkflow.id !== workflowId) {
+        setOverwriteTarget(existingWorkflow);
+        setIsSaving(false);
+        return;
+      }
 
-      if (existingWorkflow) {
-        const confirmOverwrite = window.confirm(
-          `"${trimmedName}" already exists.\n\nDo you want to overwrite it?`,
-        );
-
-        if (!confirmOverwrite) return;
-
+      let targetWorkflowId = null;
+      if (existingWorkflow && existingWorkflow.id === workflowId) {
         targetWorkflowId = existingWorkflow.id;
+      } else if (
+        workflowId &&
+        workflowName &&
+        workflowName.toLowerCase() === trimmedName.toLowerCase()
+      ) {
+        targetWorkflowId = workflowId;
       }
 
-      const data = {
-        name: trimmedName,
-        nodes,
-        edges,
-      };
-
-      const url = targetWorkflowId
-        ? `/api/workflows/${targetWorkflowId}`
-        : "/api/workflows";
-
-      const response = await apiFetch(url, {
-        method: targetWorkflowId ? "PUT" : "POST",
-        body: JSON.stringify(data),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message);
-      }
-
-      if (!targetWorkflowId) {
-        targetWorkflowId = result.workflowId;
-      }
-
-      setWorkflowId(targetWorkflowId);
-      setWorkflowName(trimmedName);
-
-      alert(`"${trimmedName}" saved successfully!`);
+      await performSave(trimmedName, targetWorkflowId);
     } catch (err) {
-      alert("Save failed: " + err.message);
+      setSaveError(err.message || "Save failed");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleConfirmOverwrite = async () => {
+    if (!overwriteTarget) return;
+    setSaveError("");
+    setIsSaving(true);
+    try {
+      await performSave(saveNameInput.trim(), overwriteTarget.id);
+    } catch (err) {
+      setSaveError(err.message || "Save failed");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const openLoadModal = async () => {
+    setShowLoadModal(true);
+    setLoadError("");
+    setIsLoadingList(true);
+    try {
+      const response = await apiFetch("/api/workflows");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          result.message || `Failed to load workflows (${response.status})`,
+        );
+      }
+      setSavedWorkflows(result.workflows || []);
+    } catch (err) {
+      setLoadError(err.message || "Failed to load saved workflows");
+      setSavedWorkflows([]);
+    } finally {
+      setIsLoadingList(false);
+    }
+  };
+
+  const handleSelectWorkflow = async (selectedWorkflow) => {
+    setLoadError("");
+    setLoadingWorkflowId(selectedWorkflow.id);
+    try {
+      const loadResponse = await apiFetch(
+        `/api/workflows/${selectedWorkflow.id}`,
+      );
+      const loadResult = await loadResponse.json().catch(() => ({}));
+      if (!loadResponse.ok) {
+        throw new Error(
+          loadResult.message || `Failed to load workflow (${loadResponse.status})`,
+        );
+      }
+
+      const workflow = loadResult.workflow;
+      setNodes(workflow.nodes || []);
+      setEdges(workflow.edges || []);
+      setWorkflowId(workflow.id);
+      setWorkflowName(workflow.name);
+      setShowLoadModal(false);
+      showFeedback("success", `Loaded workflow "${workflow.name}"`);
+    } catch (err) {
+      setLoadError(err.message || "Load failed");
+    } finally {
+      setLoadingWorkflowId(null);
     }
   };
 
@@ -107,82 +205,20 @@ function Nav2({
     "read_text",
   ]);
 
-  const load = async () => {
-    try {
-      const response = await apiFetch("/api/workflows");
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.message);
-      }
-
-      const workflows = result.workflows;
-
-      if (workflows.length === 0) {
-        alert("No saved workflows found!");
-        return;
-      }
-
-      const workflowList = workflows
-        .map(
-          (workflow, index) =>
-            `${index + 1}. ${workflow.name} (ID: ${workflow.id})`,
-        )
-        .join("\n");
-
-      const selection = prompt(
-        "Select a workflow by entering its number:\n\n" + workflowList,
-      );
-
-      if (!selection) return;
-
-      const selectedIndex = Number(selection) - 1;
-
-      if (
-        !Number.isInteger(selectedIndex) ||
-        selectedIndex < 0 ||
-        selectedIndex >= workflows.length
-      ) {
-        alert("Invalid selection!");
-        return;
-      }
-
-      const selectedWorkflow = workflows[selectedIndex];
-
-      const loadResponse = await apiFetch(
-        `/api/workflows/${selectedWorkflow.id}`,
-      );
-      const loadResult = await loadResponse.json();
-
-      if (!loadResponse.ok) {
-        throw new Error(loadResult.message);
-      }
-
-      const workflow = loadResult.workflow;
-
-      setNodes(workflow.nodes);
-      setEdges(workflow.edges);
-      setWorkflowId(workflow.id);
-      setWorkflowName(workflow.name);
-
-      alert(`Loaded: ${workflow.name}`);
-    } catch (err) {
-      alert("Load failed: " + err.message);
-    }
-  };
-
   const run = async () => {
     if (isRunning) return;
     const usesBrowserNodes = (nodes || []).some((n) =>
       BROWSER_NODE_TYPES.has(n?.type),
     );
     setIsRunning(true);
+    setFeedback(null);
     const relay = await startExtensionRelay();
     if (usesBrowserNodes && !relay.connected) {
       relay.stop();
       setIsRunning(false);
-      alert(
-        "❌ Final Form Bridge Chrome Extension was not detected on this tab.\n\nPlease make sure the extension is enabled and reloaded in chrome://extensions, then refresh this page and try again.",
+      showFeedback(
+        "error",
+        "Final Form Bridge Chrome Extension was not detected on this tab. Make sure the extension is enabled and reloaded in chrome://extensions, then refresh this page and try again.",
       );
       return;
     }
@@ -192,10 +228,13 @@ function Nav2({
         method: "POST",
         body: JSON.stringify(data),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        alert("❌ Workflow failed: " + result.message);
+        showFeedback(
+          "error",
+          "Workflow failed: " + (result.message || `Error ${response.status}`),
+        );
         return;
       }
       setDisplayNodes(result.result.nodes);
@@ -204,7 +243,7 @@ function Nav2({
       setVariables(result.result.variables);
       setNodeOutputs(result.result.nodeOutputs);
     } catch (err) {
-      alert("❌ Could not contact the backend!\n" + err.message);
+      showFeedback("error", "Could not contact the backend: " + err.message);
     } finally {
       relay.stop();
       setIsRunning(false);
@@ -212,58 +251,272 @@ function Nav2({
   };
 
   return (
-    <nav className="h-20 bg-white w-full flex shrink-0 justify-between items-center p-5 border-b border-gray-200">
-      <div className="flex gap-5 items-center">
-        <Link
-          to="/my-automations"
-          className="text-gray-600 py-1 px-3 rounded-xl hover:bg-gray-100 transition font-semibold"
-        >
-          {" "}
-          {"<-"} Back
-        </Link>
-        <div className="h-5 w-0 border border-gray-200"></div>
-        <div className="font-bold py-1 px-2 rounded-xl hover:bg-gray-100 transition">
-          {workflowName || "Untitled Automation"}
+    <>
+      <nav className="h-20 bg-white w-full flex shrink-0 justify-between items-center p-5 border-b border-gray-200">
+        <div className="flex gap-5 items-center min-w-0">
+          <Link
+            to="/my-automations"
+            className="text-gray-600 py-1 px-3 rounded-xl hover:bg-gray-100 transition font-semibold whitespace-nowrap"
+          >
+            {"<-"} Back
+          </Link>
+          <div className="h-5 w-0 border border-gray-200"></div>
+          <div className="font-bold py-1 px-2 rounded-xl hover:bg-gray-100 transition truncate max-w-[240px]">
+            {workflowName || "Untitled Automation"}
+          </div>
+          <div className="border-2 border-green-200 rounded-2xl py-1 px-3 text-green-700 font-semibold bg-green-100 text-[80%] whitespace-nowrap">
+            {workflowId ? "SAVED" : "DRAFT"}
+          </div>
         </div>
-        <div className="border-2 border-green-200 rounded-2xl py-1 px-3 text-green-700 font-semibold bg-green-100 text-[80%]">
-          {workflowId ? "SAVED" : "DRAFT"}
+        <div className="flex gap-3 items-center shrink-0">
+          {user?.email && (
+            <span
+              title={user.email}
+              className="text-sm text-gray-500 font-medium hidden lg:inline max-w-[180px] truncate"
+            >
+              {user.email}
+            </span>
+          )}
+          <div className="h-5 w-0 border border-gray-200"></div>
+          <button
+            type="button"
+            className="py-1.5 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer font-medium"
+            onClick={openSaveModal}
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            className="py-1.5 px-3 rounded-xl hover:bg-indigo-100 transition border border-gray-300 cursor-pointer font-medium"
+            onClick={openLoadModal}
+          >
+            Load
+          </button>
+          <button
+            type="button"
+            disabled={isRunning}
+            className={`py-1.5 px-3 rounded-xl transition text-white font-semibold ${isRunning ? "bg-indigo-400 cursor-not-allowed" : "bg-indigo-600 hover:bg-indigo-700 cursor-pointer"}`}
+            onClick={run}
+          >
+            {isRunning ? "Running..." : "Demo Run"}
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="py-1.5 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 text-gray-700 cursor-pointer font-medium"
+          >
+            Logout
+          </button>
         </div>
-      </div>
-      <div className="flex gap-4 items-center">
-        {user?.email && (
-          <span className="text-sm text-gray-500 font-medium hidden md:inline">
-            {user.email}
-          </span>
-        )}
-        <div className="h-5 w-0 border border-gray-200"></div>
-        <button
-          className="py-1 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer"
-          onClick={save}
+      </nav>
+
+      {feedback && (
+        <div
+          role={feedback.type === "error" ? "alert" : "status"}
+          className={`px-5 py-2.5 text-sm font-medium flex items-center justify-between border-b ${
+            feedback.type === "error"
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-green-50 border-green-200 text-green-800"
+          }`}
         >
-          Save
-        </button>
-        <button
-          className="py-1 px-3 rounded-xl hover:bg-indigo-100 transition border border-gray-300 cursor-pointer"
-          onClick={load}
+          <span>{feedback.message}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="ml-4 px-2 py-0.5 rounded hover:bg-black/5 cursor-pointer font-bold"
+            aria-label="Dismiss message"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {showSaveModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="save-workflow-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
         >
-          Load
-        </button>
-        <button
-          disabled={isRunning}
-          className={`py-1 px-3 rounded-xl transition text-white font-semibold ${isRunning ? "bg-indigo-400 cursor-not-allowed" : "bg-indigo-600 hover:bg-indigo-700 cursor-pointer"}`}
-          onClick={run}
+          <div className="w-full max-w-md bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <h2
+                id="save-workflow-title"
+                className="text-lg font-bold text-gray-900"
+              >
+                Save Workflow
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowSaveModal(false)}
+                className="text-gray-500 hover:text-gray-800 font-bold px-2 py-1 rounded cursor-pointer"
+                aria-label="Close save dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            {saveError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium"
+              >
+                {saveError}
+              </div>
+            )}
+
+            {overwriteTarget ? (
+              <div className="flex flex-col gap-4">
+                <p className="text-sm text-gray-700">
+                  A workflow named{" "}
+                  <span className="font-semibold">"{saveNameInput.trim()}"</span>{" "}
+                  already exists in your account. Do you want to overwrite it?
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setOverwriteTarget(null)}
+                    className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleConfirmOverwrite}
+                    className="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+                  >
+                    {isSaving ? "Saving..." : "Overwrite"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveSubmit} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="save-workflow-name"
+                    className="text-sm font-semibold text-gray-700"
+                  >
+                    Workflow Name
+                  </label>
+                  <input
+                    id="save-workflow-name"
+                    type="text"
+                    autoFocus
+                    required
+                    value={saveNameInput}
+                    onChange={(e) => setSaveNameInput(e.target.value)}
+                    placeholder="e.g. Daily Attendance Monitor"
+                    className="px-3 py-2.5 border border-gray-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setShowSaveModal(false)}
+                    className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+                  >
+                    {isSaving ? "Saving..." : "Save Workflow"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showLoadModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="load-workflow-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
         >
-          {isRunning ? "Running..." : "Demo Run"}
-        </button>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="py-1 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 text-gray-700 cursor-pointer"
-        >
-          Logout
-        </button>
-      </div>
-    </nav>
+          <div className="w-full max-w-lg bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4 max-h-[80vh]">
+            <div className="flex items-center justify-between">
+              <h2
+                id="load-workflow-title"
+                className="text-lg font-bold text-gray-900"
+              >
+                Load Saved Workflow
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowLoadModal(false)}
+                className="text-gray-500 hover:text-gray-800 font-bold px-2 py-1 rounded cursor-pointer"
+                aria-label="Close load dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            {loadError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium"
+              >
+                {loadError}
+              </div>
+            )}
+
+            <div className="overflow-y-auto flex-1 flex flex-col gap-2">
+              {isLoadingList ? (
+                <div className="py-8 text-center text-gray-500 text-sm">
+                  Loading your saved workflows...
+                </div>
+              ) : savedWorkflows.length === 0 ? (
+                <div className="py-8 text-center text-gray-500 text-sm">
+                  No saved workflows found for your account yet.
+                </div>
+              ) : (
+                savedWorkflows.map((wf) => (
+                  <div
+                    key={wf.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl border border-gray-200 hover:border-indigo-300 hover:bg-indigo-50/40 transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-gray-900 truncate">
+                        {wf.name}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        Updated: {wf.updated_at || wf.created_at}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loadingWorkflowId === wf.id}
+                      onClick={() => handleSelectWorkflow(wf)}
+                      className="py-1.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer shrink-0"
+                    >
+                      {loadingWorkflowId === wf.id ? "Loading..." : "Load"}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowLoadModal(false)}
+                className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

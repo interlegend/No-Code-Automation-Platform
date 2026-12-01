@@ -31,6 +31,7 @@ import {
 import { hashPassword, verifyPassword } from "./auth/password.js";
 import {
   SESSION_COOKIE_NAME,
+  isAllowedOrigin,
   parseCookies,
   setSessionCookie,
   clearSessionCookie,
@@ -43,29 +44,6 @@ const __dirname = path.dirname(__filename);
 const reactDistPath = path.resolve(__dirname, "../React/dist");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function isAllowedOrigin(origin) {
-  if (!origin) return true;
-  try {
-    const parsed = new URL(origin);
-    if (
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "127.0.0.1"
-    ) {
-      return true;
-    }
-    if (
-      parsed.protocol === "https:" &&
-      (parsed.hostname.endsWith(".run.app") ||
-        parsed.hostname === "aistudio.google.com")
-    ) {
-      return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
-}
 
 function createApp(options = {}) {
   initSchema();

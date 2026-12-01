@@ -23,12 +23,42 @@ function parseCookies(cookieHeader = "") {
   return result;
 }
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1"
+    ) {
+      return true;
+    }
+    if (
+      parsed.protocol === "https:" &&
+      (parsed.hostname.endsWith(".run.app") ||
+        parsed.hostname === "aistudio.google.com")
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function isHttpsRequest(req) {
   const forwardedProto = String(req.headers["x-forwarded-proto"] || "")
     .split(",")[0]
     .trim()
     .toLowerCase();
-  return Boolean(req.secure || forwardedProto === "https");
+  const origin = String(req.headers.origin || "").trim().toLowerCase();
+  const referer = String(req.headers.referer || "").trim().toLowerCase();
+  return Boolean(
+    req.secure ||
+      forwardedProto === "https" ||
+      origin.startsWith("https://") ||
+      referer.startsWith("https://"),
+  );
 }
 
 function buildCookieAttributes(req, maxAgeSeconds) {
@@ -63,7 +93,7 @@ function clearSessionCookie(req, res) {
 }
 
 function isLoopbackHost(host = "") {
-  return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host);
+  return /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host);
 }
 
 function requireSameOrigin(req, res, next) {
@@ -84,10 +114,14 @@ function requireSameOrigin(req, res, next) {
 
   if (origin) {
     try {
-      const originHost = new URL(origin).host.toLowerCase();
+      const originUrl = new URL(origin);
+      const originHost = originUrl.host.toLowerCase();
       if (
         originHost === expectedHost ||
-        (isLoopbackHost(originHost) && isLoopbackHost(expectedHost))
+        (isLoopbackHost(originHost) && isLoopbackHost(expectedHost)) ||
+        (isLoopbackHost(expectedHost) &&
+          isAllowedOrigin(origin) &&
+          customHeader === "NCAP")
       ) {
         return next();
       }
@@ -105,10 +139,14 @@ function requireSameOrigin(req, res, next) {
 
   if (referer) {
     try {
-      const refererHost = new URL(referer).host.toLowerCase();
+      const refererUrl = new URL(referer);
+      const refererHost = refererUrl.host.toLowerCase();
       if (
         refererHost === expectedHost ||
-        (isLoopbackHost(refererHost) && isLoopbackHost(expectedHost))
+        (isLoopbackHost(refererHost) && isLoopbackHost(expectedHost)) ||
+        (isLoopbackHost(expectedHost) &&
+          isAllowedOrigin(refererUrl.origin) &&
+          customHeader === "NCAP")
       ) {
         return next();
       }
@@ -167,6 +205,7 @@ function requireAuth(req, res, next) {
 
 export {
   SESSION_COOKIE_NAME,
+  isAllowedOrigin,
   parseCookies,
   setSessionCookie,
   clearSessionCookie,

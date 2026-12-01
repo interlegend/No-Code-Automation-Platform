@@ -164,7 +164,7 @@ test("Phase 0: authentication, multi-user workflow isolation, CSRF, logout, and 
   });
   assert.equal(dupRes.status, 409);
 
-  // 4. Cross-origin CSRF attempt blocked with 403
+  // 4. Cross-origin CSRF attempt blocked with 403 (even if X-Requested-With is spoofed)
   {
     const csrfRes = await fetch(`${srv.baseUrl}/api/workflows`, {
       method: "POST",
@@ -172,6 +172,7 @@ test("Phase 0: authentication, multi-user workflow isolation, CSRF, logout, and 
         "Content-Type": "application/json",
         Cookie: cookieA,
         Origin: "https://evil.example.com",
+        "X-Requested-With": "NCAP",
       },
       body: JSON.stringify({
         name: "CSRF Flow",
@@ -180,6 +181,40 @@ test("Phase 0: authentication, multi-user workflow isolation, CSRF, logout, and 
       }),
     });
     assert.equal(csrfRes.status, 403);
+  }
+
+  // 4b. Allowlisted HTTPS preview proxy origin succeeds and receives Partitioned Secure SameSite=None cookie
+  {
+    const proxyEmail = `proxy.${suffix}${TEST_DOMAIN}`;
+    const proxyOrigin =
+      "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app";
+    const proxyRegRes = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: proxyOrigin,
+        "X-Requested-With": "NCAP",
+      },
+      body: JSON.stringify({ email: proxyEmail, password: passwordA }),
+    });
+    assert.equal(proxyRegRes.status, 201);
+    const proxySetCookie = proxyRegRes.headers.get("set-cookie") || "";
+    assert.match(proxySetCookie, /Secure/i);
+    assert.match(proxySetCookie, /SameSite=None/i);
+    assert.match(proxySetCookie, /Partitioned/i);
+
+    const proxyCookie = extractSessionCookie(proxySetCookie);
+    const proxyLoginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: proxyOrigin,
+        "X-Requested-With": "NCAP",
+      },
+      body: JSON.stringify({ email: proxyEmail, password: passwordA }),
+    });
+    assert.equal(proxyLoginRes.status, 200);
+    assert.ok(proxyCookie);
   }
 
   // 5. Account A creates a workflow; backend must ignore any forged userId in body

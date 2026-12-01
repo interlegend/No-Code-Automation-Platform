@@ -8,6 +8,8 @@ function My_Automations({ search, setsearch }) {
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const navigate = useNavigate();
 
   const fetchWorkflows = async () => {
@@ -15,7 +17,7 @@ function My_Automations({ search, setsearch }) {
     setError("");
     try {
       const response = await apiFetch("/api/workflows");
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.message || "Failed to load workflows");
       }
@@ -31,23 +33,24 @@ function My_Automations({ search, setsearch }) {
     fetchWorkflows();
   }, []);
 
-  const handleDelete = async (workflowId, workflowName) => {
-    const confirmed = window.confirm(
-      `Delete workflow "${workflowName}"? This cannot be undone.`,
-    );
-    if (!confirmed) return;
-
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError("");
     try {
-      const response = await apiFetch(`/api/workflows/${workflowId}`, {
+      const response = await apiFetch(`/api/workflows/${deleteTarget.id}`, {
         method: "DELETE",
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(data.message || "Failed to delete workflow");
       }
-      setWorkflows((prev) => prev.filter((wf) => wf.id !== workflowId));
+      setWorkflows((prev) => prev.filter((wf) => wf.id !== deleteTarget.id));
+      setDeleteTarget(null);
     } catch (err) {
       setError(err.message || "Failed to delete workflow");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -143,7 +146,7 @@ function My_Automations({ search, setsearch }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(wf.id, wf.name)}
+                    onClick={() => setDeleteTarget({ id: wf.id, name: wf.name })}
                     className="py-2 px-3 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-sm font-semibold cursor-pointer transition"
                   >
                     Delete
@@ -154,6 +157,46 @@ function My_Automations({ search, setsearch }) {
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-workflow-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
+        >
+          <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4">
+            <h2
+              id="delete-workflow-title"
+              className="text-lg font-bold text-gray-900"
+            >
+              Delete Workflow?
+            </h2>
+            <p className="text-sm text-gray-600">
+              Delete <span className="font-semibold">"{deleteTarget.name}"</span>?
+              This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="py-2 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                {deleting ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

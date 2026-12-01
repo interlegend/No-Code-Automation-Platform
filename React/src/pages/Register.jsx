@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 import logo from "../assets/logo.jpg";
 
 function Register() {
-  const { user, authLoading, register } = useAuth();
+  const { user, authLoading, register, logout } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
@@ -12,8 +12,9 @@ function Register() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [createdResult, setCreatedResult] = useState(null);
 
-  if (!authLoading && user) {
+  if (!authLoading && user && !createdResult) {
     return <Navigate to="/my-automations" replace />;
   }
 
@@ -33,13 +34,24 @@ function Register() {
 
     setSubmitting(true);
     try {
-      await register(email, password);
-      navigate("/my-automations", { replace: true });
+      const result = await register(email, password);
+      setCreatedResult(result);
     } catch (err) {
       setError(err.message || "Unable to create account");
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleContinueDashboard = () => {
+    navigate("/my-automations", { replace: true });
+  };
+
+  const handleGoToSignIn = async () => {
+    if (createdResult?.sessionActive) {
+      await logout();
+    }
+    navigate("/login", { replace: true });
   };
 
   return (
@@ -152,6 +164,63 @@ function Register() {
           </Link>
         </div>
       </div>
+
+      {createdResult && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="account-created-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
+        >
+          <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 rounded-full bg-green-100 text-green-700 flex items-center justify-center font-bold text-lg shrink-0">
+                ✓
+              </div>
+              <div>
+                <h2
+                  id="account-created-title"
+                  className="text-lg font-bold text-gray-900"
+                >
+                  Account created successfully!
+                </h2>
+                <p className="text-sm text-gray-600 break-all">
+                  {createdResult.user?.email}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm text-gray-600">
+              {createdResult.sessionActive
+                ? "Your account has been saved permanently and you are signed in."
+                : "Your account has been saved permanently. Please sign in to continue."}
+            </p>
+
+            <div className="flex flex-col gap-2 pt-2">
+              {createdResult.sessionActive && (
+                <button
+                  type="button"
+                  onClick={handleContinueDashboard}
+                  className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer transition"
+                >
+                  Continue to Dashboard
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleGoToSignIn}
+                className={`w-full py-2.5 px-4 rounded-xl font-semibold cursor-pointer transition ${
+                  createdResult.sessionActive
+                    ? "border border-gray-300 text-gray-700 hover:bg-gray-100"
+                    : "bg-indigo-600 hover:bg-indigo-700 text-white"
+                }`}
+              >
+                Go to Sign In
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

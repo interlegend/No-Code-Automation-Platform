@@ -48,28 +48,51 @@ export function AuthProvider({ children }) {
     const response = await apiFetch("/api/auth/login", {
       method: "POST",
       skipUnauthorizedHook: true,
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: String(email || "").trim(), password }),
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.message || "Login failed");
+      throw new Error(data.message || `Login failed (${response.status})`);
     }
-    setUser(data.user);
-    return data.user;
+
+    const verifyRes = await apiFetch("/api/auth/me", {
+      skipUnauthorizedHook: true,
+    });
+    if (!verifyRes.ok) {
+      throw new Error(
+        "Sign-in succeeded, but the session cookie was not saved by your browser. Please allow cookies or open the app in a new tab.",
+      );
+    }
+    const verifyData = await verifyRes.json().catch(() => ({}));
+    const verifiedUser = verifyData.user || data.user;
+    setUser(verifiedUser);
+    return verifiedUser;
   };
 
   const register = async (email, password) => {
     const response = await apiFetch("/api/auth/register", {
       method: "POST",
       skipUnauthorizedHook: true,
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email: String(email || "").trim(), password }),
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.message || "Registration failed");
+      throw new Error(
+        data.message || `Registration failed (${response.status})`,
+      );
     }
-    setUser(data.user);
-    return data.user;
+
+    const verifyRes = await apiFetch("/api/auth/me", {
+      skipUnauthorizedHook: true,
+    });
+    if (!verifyRes.ok) {
+      setUser(null);
+      return { user: data.user, sessionActive: false };
+    }
+    const verifyData = await verifyRes.json().catch(() => ({}));
+    const verifiedUser = verifyData.user || data.user;
+    setUser(verifiedUser);
+    return { user: verifiedUser, sessionActive: true };
   };
 
   const logout = async () => {
