@@ -4,7 +4,7 @@ chrome.runtime.onInstalled.addListener(() => {
   console.log("Final Form Bridge successfully installed!");
 });
 
-function waitForTabComplete(tabId, timeoutMs = 12000) {
+function waitForTabComplete(tabId, timeoutMs = 6000) {
   return new Promise((resolve) => {
     let settled = false;
 
@@ -12,7 +12,6 @@ function waitForTabComplete(tabId, timeoutMs = 12000) {
       Boolean(
         tab &&
           tab.status === "complete" &&
-          !tab.pendingUrl &&
           tab.url &&
           tab.url !== "about:blank",
       );
@@ -81,7 +80,7 @@ async function resolveTargetTab(tabId) {
 
 async function runContentScriptCommand(cmd) {
   const targetTab = await resolveTargetTab(cmd.payload?.tabId);
-  await waitForTabComplete(targetTab.id);
+  await waitForTabComplete(targetTab.id, 3000);
 
   await chrome.scripting.executeScript({
     target: { tabId: targetTab.id },

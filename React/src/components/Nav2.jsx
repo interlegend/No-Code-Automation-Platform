@@ -1,7 +1,9 @@
 import { Link } from "react-router-dom"
+import { useState } from "react"
 import { startExtensionRelay } from "../utils/extensionBridge.js"
 
 function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, setNodeOutputs, setDisplayNodes }) {
+    const [isRunning, setIsRunning] = useState(false);
 
     const save = async () => {
         const data = { nodes, edges };
@@ -19,6 +21,8 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
     }
 
     const run = async () => {
+        if (isRunning) return;
+        setIsRunning(true);
         const relay = await startExtensionRelay();
         try {
             const data = { nodes, edges };
@@ -48,6 +52,7 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
         }
         finally {
             relay.stop();
+            setIsRunning(false);
         }
     }
 
@@ -64,7 +69,13 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
                 <button className="py-1 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer">Duplicate</button>
                 <button className="py-1 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer" onClick={save}>Save</button>
                 <button className="py-1 px-3 rounded-xl hover:bg-indigo-100 transition border border-gray-300 cursor-pointer">Preview</button>
-                <button className="py-1 px-3 rounded-xl hover:bg-indigo-700 transition text-white font-semibold bg-indigo-600 cursor-pointer" onClick={run}>Demo Run</button>
+                <button
+                    disabled={isRunning}
+                    className={`py-1 px-3 rounded-xl transition text-white font-semibold ${isRunning ? "bg-indigo-400 cursor-not-allowed" : "bg-indigo-600 hover:bg-indigo-700 cursor-pointer"}`}
+                    onClick={run}
+                >
+                    {isRunning ? "Running..." : "Demo Run"}
+                </button>
             </div>
         </nav>
     )

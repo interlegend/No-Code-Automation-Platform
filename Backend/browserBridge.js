@@ -60,6 +60,10 @@ function executeBrowserCommand(action, payload) {
 
     const timer = setTimeout(() => {
       pendingCommands.delete(command.id);
+      const queuedIdx = commandQueue.findIndex((c) => c.id === command.id);
+      if (queuedIdx !== -1) {
+        commandQueue.splice(queuedIdx, 1);
+      }
       console.log("COMMAND TIMED OUT:", command.id);
       reject(new Error("Browser command timed out"));
     }, COMMAND_TIMEOUT_MS);
