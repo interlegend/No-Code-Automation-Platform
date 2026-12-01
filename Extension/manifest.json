@@ -4,11 +4,27 @@
   "version": "1.0.0",
   "description": "Connects Final Form with the Chrome browser.",
 
-  "permissions": ["tabs", "scripting", "alarms"],
+  "permissions": ["tabs", "scripting"],
 
-  "host_permissions": ["https://example.com/*", "http://localhost:5000/*"],
+  "host_permissions": [
+    "https://example.com/*",
+    "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
+    "http://localhost:3000/*"
+  ],
 
   "background": {
     "service_worker": "background.js"
-  }
+  },
+
+  "content_scripts": [
+    {
+      "matches": [
+        "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": ["bridgeContent.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ]
 }

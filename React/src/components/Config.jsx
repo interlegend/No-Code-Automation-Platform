@@ -33,7 +33,7 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                             className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none"
                         >
                             {field.options && field.options.map((opt) => (
-                                <option value={opt}>
+                                <option key={opt} value={opt}>
                                     {opt}
                                 </option>
                             ))}

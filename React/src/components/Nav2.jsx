@@ -1,10 +1,11 @@
 import { Link } from "react-router-dom"
+import { startExtensionRelay } from "../utils/extensionBridge.js"
 
 function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, setNodeOutputs, setDisplayNodes }) {
 
     const save = async () => {
         const data = { nodes, edges };
-        const response = await fetch("http://localhost:5000/create-automation",
+        const response = await fetch("/create-automation",
             {
                 method: "POST",
                 headers: {
@@ -18,9 +19,10 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
     }
 
     const run = async () => {
+        const relay = await startExtensionRelay();
         try {
             const data = { nodes, edges };
-            const response = await fetch("http://localhost:5000/run-automation",
+            const response = await fetch("/run-automation",
                 {
                     method: "POST",
                     headers: {
@@ -44,12 +46,15 @@ function Nav2({ nodes, edges, setShowResults, setExecutionOrder, setVariables, s
         catch (err) {
             alert("❌ Could not contact the backend!\n" + err.message);
         }
+        finally {
+            relay.stop();
+        }
     }
 
     return (
         <nav className="h-20 bg-white w-full flex shrink-0 justify-between items-center p-5">
             <div className="flex gap-5 items-center">
-                <Link to="\" className="text-gray-600  py-1 px-3 rounded-xl hover:bg-gray-100 transition font-semibold"> {'<-'} Back</Link>
+                <Link to="/" className="text-gray-600  py-1 px-3 rounded-xl hover:bg-gray-100 transition font-semibold"> {'<-'} Back</Link>
                 <div className="h-5 w-0 border border-gray-200"></div>
                 <div className="font-bold py-1 px-2 rounded-xl hover:bg-gray-100 transition">Untitled Automation</div>
                 <div className="border-2 border-green-200 rounded-2xl py-1 px-3 text-green-700 font-semibold bg-green-100 text-[80%]">DRAFT</div>

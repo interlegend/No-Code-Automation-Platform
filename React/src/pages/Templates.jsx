@@ -45,7 +45,7 @@ function Templates({ search, setsearch }) {
                 <div className="grid grid-cols-3 gap-4  place-items-start max-w-[80%]">
 
                     {filteredTemplates.map(obj => (
-                        <div className="bg-white border-gray-200 rounded-2xl p-4 max-w-2xl flex flex-col justify-between gap-4 h-full">
+                        <div key={obj.id} className="bg-white border-gray-200 rounded-2xl p-4 max-w-2xl flex flex-col justify-between gap-4 h-full">
                             <div className="py-2 px-4 border border-gray-100 bg-amber-50 w-fit rounded-[30%]">{obj.id}</div>
                             <div className="font-bold text-xl">{obj.name}</div>
                             <div>{obj.des}</div>

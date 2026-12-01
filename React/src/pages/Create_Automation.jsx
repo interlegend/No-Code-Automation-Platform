@@ -9,6 +9,7 @@ import Storage from '../components/node-category/Storage.jsx'
 import Flowcanvas from '../components/Flowcanvas.jsx'
 import Config from '../components/Config.jsx'
 import Execution_results from '../components/Execution_results.jsx'
+import ErrorBoundary from '../components/ErrorBoundary.jsx'
 import { ReactFlowProvider, useNodesState, useEdgesState } from "@xyflow/react";
 import { useState } from 'react'
 function Create_Automation({ search, setsearch }) {
@@ -33,13 +34,15 @@ function Create_Automation({ search, setsearch }) {
                 setNodeOutputs={setNodeOutputs} />
 
             {showResults && (
-                <Execution_results
-                    displaynodes={displaynodes}
-                    onClose={() => setShowResults(false)}
-                    Executionorder={executionOrder}
-                    variables={variables}
-                    nodeOutputs={nodeOutputs}
-                />
+                <ErrorBoundary onReset={() => setShowResults(false)}>
+                    <Execution_results
+                        displaynodes={displaynodes}
+                        onClose={() => setShowResults(false)}
+                        Executionorder={executionOrder}
+                        variables={variables}
+                        nodeOutputs={nodeOutputs}
+                    />
+                </ErrorBoundary>
             )}
 
             <div className=" flex-1 min-h-0 bg-slate-200  flex ">

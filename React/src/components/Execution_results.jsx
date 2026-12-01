@@ -1,6 +1,22 @@
 import play from '../assets/play.png';
 import { useState } from 'react';
-function Execution_results({ onClose, Executionorder, variables, nodeOutputs, displaynodes }) {
+function formatDisplayValue(value) {
+    if (value === null) return "null";
+    if (value === undefined) return "—";
+    if (typeof value === "object") {
+        try {
+            return JSON.stringify(value, null, 2);
+        } catch {
+            return "[Unserializable Object]";
+        }
+    }
+    if (typeof value === "boolean") {
+        return value ? "true" : "false";
+    }
+    return String(value);
+}
+
+function Execution_results({ onClose, Executionorder = [], variables = {}, nodeOutputs = {}, displaynodes = [] }) {
 
     const stats = [
         {
@@ -36,7 +52,7 @@ function Execution_results({ onClose, Executionorder, variables, nodeOutputs, di
     const [selectedNode, setSelectedNode] = useState({});
 
     const findNode = (nodeid) => {
-        setSelectedNode(displaynodes.find((n) => n.id === nodeid))
+        setSelectedNode((displaynodes || []).find((n) => n.id === nodeid) || {});
     }
 
     const getDisplayName = (nodeId) => {
@@ -130,7 +146,8 @@ function Execution_results({ onClose, Executionorder, variables, nodeOutputs, di
                                                         <tr key={key} className="divide-x divide-slate-300">
                                                             <td className="px-4 py-3 text-gray-500 font-semibold">{selectedNode?.data?.config[key]?.label}
                                                             </td>
-                                                            <td className="px-4 py-3 font-bold">{selectedNode?.data?.config[key]?.value}
+                                                            <td className="px-4 py-3 font-bold">
+                                                                <pre className="whitespace-pre-wrap break-all font-sans">{formatDisplayValue(selectedNode?.data?.config[key]?.value)}</pre>
                                                             </td>
 
                                                         </tr>
@@ -168,7 +185,8 @@ function Execution_results({ onClose, Executionorder, variables, nodeOutputs, di
                                             <tr key={key} className="divide-x divide-slate-200">
                                                 <td className="px-4 py-3  font-semibold">{key}
                                                 </td>
-                                                <td className="px-4 py-3 font-bold">{variables[key]}
+                                                <td className="px-4 py-3 font-bold">
+                                                    <pre className="whitespace-pre-wrap break-all font-sans">{formatDisplayValue(variables[key])}</pre>
                                                 </td>
 
                                             </tr>
@@ -198,7 +216,8 @@ function Execution_results({ onClose, Executionorder, variables, nodeOutputs, di
                                         <tr key={key} className="divide-x divide-slate-200">
                                             <td className="px-4 py-3  font-semibold">{getDisplayName(key)}
                                             </td>
-                                            <td className="px-4 py-3 font-bold">{nodeOutputs[key]}
+                                            <td className="px-4 py-3 font-bold">
+                                                <pre className="whitespace-pre-wrap break-all font-mono text-xs">{formatDisplayValue(nodeOutputs[key])}</pre>
                                             </td>
                                         </tr>
                                     )

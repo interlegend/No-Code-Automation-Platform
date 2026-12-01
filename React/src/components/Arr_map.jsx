@@ -14,7 +14,7 @@ function Arr_map({ arr, Title }) {
             <div className="flex flex-col gap-5 p-2">
                 <div className="w-full h-fit flex flex-col gap-2 justify-start  items-center ">
                     {arr.map((item) => {
-                        return (<div className="flex justify-start items-center  border hover:bg-indigo-100 hover:border-gray-400 transition border-transparent cursor-grab  rounded-lg p-2 w-[90%] h-fit" draggable={true} onDragStart={(event) => handleDragStart(event, item)} >
+                        return (<div key={item.type} className="flex justify-start items-center  border hover:bg-indigo-100 hover:border-gray-400 transition border-transparent cursor-grab  rounded-lg p-2 w-[90%] h-fit" draggable={true} onDragStart={(event) => handleDragStart(event, item)} >
                             <img src={item.icon} alt="icon" className='w-5 h-5' />
                             <div className="flex flex-col ml-4">
                                 <div className='font-semibold text-lg'>{item.name}</div>

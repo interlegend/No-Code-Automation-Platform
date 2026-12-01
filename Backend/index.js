@@ -1,5 +1,7 @@
 import express from "express";
 import cors from "cors";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import validateGraph from "./workflowValidator.js";
 import executionEngine from "./executionEngine.js";
 import {
@@ -7,8 +9,13 @@ import {
   getNextBrowserCommand,
   reportBrowserResult,
 } from "./browserBridge.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const reactDistPath = path.resolve(__dirname, "../React/dist");
+
 const app = express();
-const PORT = 5000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Middleware
 
@@ -17,7 +24,7 @@ app.use(express.json());
 
 // Health check route
 
-app.get("/", (req, res) => {
+app.get("/api/health", (req, res) => {
   res.json({ status: "ok", message: "NCAP Backend is running!" });
 });
 
@@ -92,8 +99,19 @@ app.get("/browser/commands/next", (req, res) => {
   });
 });
 
+// Serve React frontend static build
+app.use(express.static(reactDistPath));
+
+// SPA fallback for client-side routes
+app.use((req, res, next) => {
+  if (req.method === "GET") {
+    return res.sendFile(path.join(reactDistPath, "index.html"));
+  }
+  next();
+});
+
 // Start listening
 
-app.listen(PORT, () => {
-  console.log(`🚀 NCAP Backend server running at http://localhost:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`🚀 NCAP server running at http://0.0.0.0:${PORT}`);
 });

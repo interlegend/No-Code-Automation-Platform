@@ -12,14 +12,16 @@ export default function CustomConnectionLine({
   connectionLineStyle,
 }) {
   // Adjust Y coordinate when the handle is one of the bottom offsets.
-  const adjustY = (y, handle) =>
-    handle === 'bottom_left' || handle === 'bottom_right' ? y + 6 : y;
+  const adjustY = (y, handle) => {
+    const handleId = typeof handle === 'string' ? handle : handle?.id;
+    return handleId === 'bottom_left' || handleId === 'bottom_right' ? y + 6 : y;
+  };
 
   const sourceY = adjustY(fromY, fromHandle);
   const targetY = adjustY(toY, toHandle);
 
-  // Build the Bezier path for the line.
-  const path = getBezierPath({
+  // Build the Bezier path for the line (getBezierPath returns [path, labelX, labelY, ...]).
+  const [path] = getBezierPath({
     sourceX: fromX,
     sourceY: sourceY,
     targetX: toX,
@@ -37,7 +39,7 @@ export default function CustomConnectionLine({
   const mergedStyle = { ...defaultStyle, ...connectionLineStyle };
 
   return (
-    <svg style={{ overflow: 'visible' }}>
+    <g>
       <path d={path} {...mergedStyle} fill="none" />
       <circle
         cx={toX}
@@ -47,6 +49,6 @@ export default function CustomConnectionLine({
         stroke={mergedStyle.stroke}
         strokeWidth={1.5}
       />
-    </svg>
+    </g>
   );
 }
