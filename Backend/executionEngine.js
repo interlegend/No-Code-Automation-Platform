@@ -6,6 +6,9 @@ async function executionEngine(nodes, edges) {
   const context = {
     variables: new Map(),
     nodeOutputs: new Map(),
+    browser: {
+      activeTabId: null,
+    },
     execution: {
       stopped: false,
       status: null,
@@ -16,15 +19,80 @@ async function executionEngine(nodes, edges) {
   let executionOrder = [];
 
   const openWebsite = async (current, context) => {
-    const url = current.data.config.url.value;
+    const url = current.data?.config?.url?.value?.trim();
     if (!url) {
       throw new Error("Website URL is required");
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      throw new Error("Website URL must start with http:// or https://");
     }
     const payload = {
       url: url,
     };
     const res = await executeBrowserCommand("OPEN_URL", payload);
+    if (res?.result?.tabId != null) {
+      context.browser.activeTabId = res.result.tabId;
+    }
     context.nodeOutputs.set(current.id, res);
+    return res;
+  };
+
+  const clickElement = async (current, context) => {
+    const selector = current.data?.config?.targetelement?.value?.trim();
+    if (!selector) {
+      throw new Error("Element Selector is required for Click");
+    }
+    const res = await executeBrowserCommand("CLICK_ELEMENT", {
+      selector,
+      tabId: context.browser.activeTabId,
+    });
+    context.nodeOutputs.set(current.id, res.result);
+    return res;
+  };
+
+  const enterText = async (current, context) => {
+    const selector = current.data?.config?.targetelement?.value?.trim();
+    const text = current.data?.config?.text?.value ?? "";
+    if (!selector) {
+      throw new Error("Element Selector is required for Text");
+    }
+    const res = await executeBrowserCommand("ENTER_TEXT", {
+      selector,
+      text,
+      tabId: context.browser.activeTabId,
+    });
+    context.nodeOutputs.set(current.id, res.result);
+    return res;
+  };
+
+  const findElement = async (current, context) => {
+    const selector = current.data?.config?.targetelement?.value?.trim();
+    if (!selector) {
+      throw new Error("Element Selector is required for Find Element");
+    }
+    const res = await executeBrowserCommand("FIND_ELEMENT", {
+      selector,
+      tabId: context.browser.activeTabId,
+    });
+    context.nodeOutputs.set(current.id, res.result);
+    return res;
+  };
+
+  const readText = async (current, context) => {
+    const selector = current.data?.config?.targetelement?.value?.trim();
+    const varName = current.data?.config?.variable_name?.value?.trim();
+    if (!selector) {
+      throw new Error("Element Selector is required for Read text");
+    }
+    const res = await executeBrowserCommand("READ_TEXT", {
+      selector,
+      tabId: context.browser.activeTabId,
+    });
+    const extractedText = res?.result?.text ?? "";
+    if (varName) {
+      context.variables.set(varName, extractedText);
+    }
+    context.nodeOutputs.set(current.id, res.result);
     return res;
   };
 
@@ -202,6 +270,10 @@ async function executionEngine(nodes, edges) {
     stop: stop,
     for_each: forEach,
     openwebsite: openWebsite,
+    click: clickElement,
+    text: enterText,
+    find_element: findElement,
+    read_text: readText,
   };
 
   const getNextNode = (current, edges, nodes, selectedHandle) => {

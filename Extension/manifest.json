@@ -7,9 +7,8 @@
   "permissions": ["tabs", "scripting"],
 
   "host_permissions": [
-    "https://example.com/*",
-    "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
-    "http://localhost:3000/*"
+    "http://*/*",
+    "https://*/*"
   ],
 
   "background": {

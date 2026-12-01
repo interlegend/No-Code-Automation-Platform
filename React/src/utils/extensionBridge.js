@@ -31,7 +31,7 @@ export function pingExtensionBridge(timeoutMs = 400) {
   });
 }
 
-function executeViaExtension(command, timeoutMs = 15000) {
+function executeViaExtension(command, timeoutMs = 25000) {
   return new Promise((resolve) => {
     let settled = false;
 
