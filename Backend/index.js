@@ -4,11 +4,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import validateGraph from "./workflowValidator.js";
 import executionEngine from "./executionEngine.js";
+
 import {
   createBrowserCommand,
   getNextBrowserCommand,
   reportBrowserResult,
 } from "./browserBridge.js";
+
+import { randomUUID } from "node:crypto";
+
+import {
+  createWorkflow,
+  getWorkflow,
+  getUserWorkflows,
+  updateWorkflow,
+  deleteWorkflow,
+} from "./database/workflows.js";
+
+
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,6 +67,179 @@ app.post("/run-automation", async (req, res) => {
   }
 });
 
+//DATABASE PERSISTENCE ROUTES
+
+// CREATE / SAVE WORKFLOW
+
+app.post("/api/workflows", async (req, res) => {
+  try {
+    const { userId, name, nodes, edges } = req.body;
+
+    if (!userId || !name || !Array.isArray(nodes) || !Array.isArray(edges)) {
+      return res.status(400).json({
+        status: "error",
+        message: "Missing or invalid workflow data",
+      });
+    }
+
+    await validateGraph(nodes, edges);
+
+    const id = randomUUID();
+
+    createWorkflow(id, userId, name, nodes, edges);
+
+    res.status(201).json({
+      status: "ok",
+      message: "Workflow saved successfully",
+      workflowId: id,
+    });
+  } catch (err) {
+    res.status(400).json({
+      status: "error",
+      message: err.message,
+    });
+  }
+});
+
+
+// GET ALL WORKFLOWS FOR A USER
+
+app.get("/api/workflows", (req, res) => {
+  try {
+    const { userId } = req.query;
+
+    if (!userId) {
+      return res.status(400).json({
+        status: "error",
+        message: "userId is required",
+      });
+    }
+
+    const workflows = getUserWorkflows(userId);
+
+    res.status(200).json({
+      status: "ok",
+      workflows,
+    });
+  } catch (err) {
+    res.status(500).json({
+      status: "error",
+      message: err.message,
+    });
+  }
+});
+
+
+// GET ONE WORKFLOW
+
+app.get("/api/workflows/:id", (req, res) => {
+  try {
+    const { userId } = req.query;
+    const { id } = req.params;
+
+    if (!userId) {
+      return res.status(400).json({
+        status: "error",
+        message: "userId is required",
+      });
+    }
+
+    const workflow = getWorkflow(id, userId);
+
+    if (!workflow) {
+      return res.status(404).json({
+        status: "error",
+        message: "Workflow not found",
+      });
+    }
+
+    res.status(200).json({
+      status: "ok",
+      workflow,
+    });
+  } catch (err) {
+    res.status(500).json({
+      status: "error",
+      message: err.message,
+    });
+  }
+});
+
+
+// UPDATE WORKFLOW
+
+app.put("/api/workflows/:id", async (req, res) => {
+  try {
+    const { userId, name, nodes, edges } = req.body;
+    const { id } = req.params;
+
+    if (!userId || !name || !Array.isArray(nodes) || !Array.isArray(edges)) {
+      return res.status(400).json({
+        status: "error",
+        message: "Missing or invalid workflow data",
+      });
+    }
+
+    await validateGraph(nodes, edges);
+
+    const result = updateWorkflow(id, userId, name, nodes, edges);
+
+    if (result.changes === 0) {
+      return res.status(404).json({
+        status: "error",
+        message: "Workflow not found",
+      });
+    }
+
+    res.status(200).json({
+      status: "ok",
+      message: "Workflow updated successfully",
+    });
+  } catch (err) {
+    res.status(400).json({
+      status: "error",
+      message: err.message,
+    });
+  }
+});
+
+
+// DELETE WORKFLOW
+
+app.delete("/api/workflows/:id", (req, res) => {
+  try {
+    const { userId } = req.query;
+    const { id } = req.params;
+
+    if (!userId) {
+      return res.status(400).json({
+        status: "error",
+        message: "userId is required",
+      });
+    }
+
+    const result = deleteWorkflow(id, userId);
+
+    if (result.changes === 0) {
+      return res.status(404).json({
+        status: "error",
+        message: "Workflow not found",
+      });
+    }
+
+    res.status(200).json({
+      status: "ok",
+      message: "Workflow deleted successfully",
+    });
+  } catch (err) {
+    res.status(500).json({
+      status: "error",
+      message: err.message,
+    });
+  }
+});
+
+//DATABASE PERSISTENCE ROUTES
 app.post("/browser/commands/:id/result", (req, res) => {
   const id = req.params.id;
   const report = req.body;
