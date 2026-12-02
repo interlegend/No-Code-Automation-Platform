@@ -482,6 +482,149 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   runScheduledWorkflowInBackground(workflowId);
 });
 
+const PICKER_SESSION_STORAGE_KEY = "ncap_active_picker_session";
+const PICKER_RESULTS_STORAGE_KEY = "ncap_picker_results";
+let memoryPickerSession = null;
+const memoryPickerResults = new Map();
+
+async function getActivePickerSession() {
+  if (memoryPickerSession) return memoryPickerSession;
+  try {
+    if (chrome.storage?.session) {
+      const data = await chrome.storage.session.get([PICKER_SESSION_STORAGE_KEY]);
+      memoryPickerSession = data?.[PICKER_SESSION_STORAGE_KEY] || null;
+      return memoryPickerSession;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+async function setActivePickerSession(session) {
+  memoryPickerSession = session || null;
+  try {
+    if (chrome.storage?.session) {
+      if (session) {
+        await chrome.storage.session.set({ [PICKER_SESSION_STORAGE_KEY]: session });
+      } else {
+        await chrome.storage.session.remove([PICKER_SESSION_STORAGE_KEY]);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function savePickerResult(requestId, result) {
+  if (!requestId) return;
+  memoryPickerResults.set(requestId, result);
+  if (memoryPickerResults.size > 25) {
+    const oldestKey = memoryPickerResults.keys().next().value;
+    if (oldestKey) memoryPickerResults.delete(oldestKey);
+  }
+  try {
+    if (chrome.storage?.session) {
+      const data = await chrome.storage.session.get([PICKER_RESULTS_STORAGE_KEY]);
+      const existing = data?.[PICKER_RESULTS_STORAGE_KEY] || {};
+      existing[requestId] = result;
+      const keys = Object.keys(existing);
+      if (keys.length > 20) {
+        delete existing[keys[0]];
+      }
+      await chrome.storage.session.set({ [PICKER_RESULTS_STORAGE_KEY]: existing });
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function getPickerResult(requestId) {
+  if (!requestId) return null;
+  if (memoryPickerResults.has(requestId)) {
+    return memoryPickerResults.get(requestId);
+  }
+  try {
+    if (chrome.storage?.session) {
+      const data = await chrome.storage.session.get([PICKER_RESULTS_STORAGE_KEY]);
+      const stored = data?.[PICKER_RESULTS_STORAGE_KEY]?.[requestId] || null;
+      if (stored) {
+        memoryPickerResults.set(requestId, stored);
+      }
+      return stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+async function focusOriginEditorTab(session) {
+  if (!session || session.originTabId == null) return;
+  try {
+    if (session.originWindowId != null) {
+      const win = await chrome.windows.get(session.originWindowId).catch(() => null);
+      if (win) {
+        await chrome.windows.update(session.originWindowId, {
+          focused: true,
+          ...(win.state === "minimized" ? { state: "normal" } : {}),
+        });
+      }
+    }
+    await chrome.tabs.update(session.originTabId, { active: true });
+  } catch {
+    // Ignore if editor tab was closed
+  }
+}
+
+async function pushPickerResultToOrigin(session, requestId, result) {
+  if (!session || session.originTabId == null) return;
+  try {
+    await chrome.tabs.sendMessage(session.originTabId, {
+      type: "PICKER_RESULT_PUSH",
+      requestId,
+      result,
+    });
+  } catch {
+    // Origin tab will also pick up the result via GET_PICKER_RESULT polling
+  }
+}
+
+async function cancelPickerSession(requestId, reason = "Element selection cancelled.") {
+  const session = await getActivePickerSession();
+  if (!session) return { ok: true, cancelled: true };
+  if (requestId && session.requestId !== requestId) {
+    return { ok: true, cancelled: true };
+  }
+
+  if (session.targetTabId != null) {
+    await chrome.tabs
+      .sendMessage(session.targetTabId, { action: "CANCEL_PICK_ELEMENT" })
+      .catch(() => {});
+  }
+
+  const cancelResult = {
+    ok: false,
+    cancelled: true,
+    error: reason,
+    tabId: session.targetTabId,
+  };
+  await savePickerResult(session.requestId, cancelResult);
+  await setActivePickerSession(null);
+  await focusOriginEditorTab(session);
+  await pushPickerResultToOrigin(session, session.requestId, cancelResult);
+  return { ok: true, cancelled: true, requestId: session.requestId };
+}
+
+chrome.tabs.onRemoved.addListener((closedTabId) => {
+  (async () => {
+    const session = await getActivePickerSession();
+    if (session && session.targetTabId === closedTabId) {
+      await cancelPickerSession(session.requestId, "Selected Chrome tab was closed.");
+    }
+  })().catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "SYNC_EXTENSION_CONFIG") {
     const { apiBaseUrl, token, schedules = [] } = message.config || {};
@@ -551,12 +694,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "FOCUS_TAB") {
+  if (message?.type === "START_PICK_ELEMENT") {
+    const options = message.options || {};
+    const requestId =
+      String(message.requestId || options.requestId || "").trim() ||
+      `pick_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const originTabId = sender?.tab?.id ?? null;
+    const originWindowId = sender?.tab?.windowId ?? null;
+
     (async () => {
-      const targetTab = await chrome.tabs.get(message.tabId);
-      if (!targetTab) {
-        throw new Error("Selected Chrome tab is no longer open.");
+      const previousSession = await getActivePickerSession();
+      if (previousSession && previousSession.targetTabId != null) {
+        await chrome.tabs
+          .sendMessage(previousSession.targetTabId, { action: "CANCEL_PICK_ELEMENT" })
+          .catch(() => {});
+        await setActivePickerSession(null);
       }
+
+      if (options.tabId == null) {
+        throw new Error("Please select a Chrome tab first.");
+      }
+
+      let targetTab = null;
+      try {
+        targetTab = await chrome.tabs.get(Number(options.tabId));
+      } catch {
+        targetTab = null;
+      }
+
+      if (!targetTab) {
+        throw new Error("The selected Chrome tab is no longer open.");
+      }
+
+      if (
+        !targetTab.url ||
+        !/^https?:\/\//i.test(targetTab.url) ||
+        isAppOrRestrictedUrl(targetTab.url)
+      ) {
+        throw new Error(
+          `Cannot pick elements on browser-internal or app tab (${targetTab.url || "unknown"}). Select a regular website tab instead.`,
+        );
+      }
+
       if (targetTab.windowId != null) {
         const win = await chrome.windows.get(targetTab.windowId).catch(() => null);
         await chrome.windows.update(targetTab.windowId, {
@@ -565,175 +744,140 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       }
       await chrome.tabs.update(targetTab.id, { active: true });
-      sendResponse({ ok: true, tabId: targetTab.id, url: targetTab.url });
-    })().catch((err) => {
-      sendResponse({
-        ok: false,
-        error: err?.message || "Could not switch focus to that Chrome tab.",
-      });
-    });
-    return true;
-  }
-
-  if (message?.type === "PICK_ELEMENT") {
-    const options = message.options || {};
-    const originTabId = sender?.tab?.id;
-    const originWindowId = sender?.tab?.windowId;
-
-    (async () => {
-      let targetTab = null;
-
-      if (options.tabId != null) {
-        try {
-          const explicitTab = await chrome.tabs.get(Number(options.tabId));
-          if (
-            explicitTab &&
-            explicitTab.url &&
-            /^https?:\/\//i.test(explicitTab.url) &&
-            !isAppOrRestrictedUrl(explicitTab.url)
-          ) {
-            targetTab = explicitTab;
-          }
-        } catch {
-          // Tab may have been closed; fall through to search/fallback
-        }
-      }
-
-      if (!targetTab) {
-        const allTabs = await chrome.tabs.query({});
-        const eligibleTabs = allTabs
-          .filter(
-            (t) =>
-              t &&
-              t.id !== originTabId &&
-              t.url &&
-              /^https?:\/\//i.test(t.url) &&
-              !isAppOrRestrictedUrl(t.url),
-          )
-          .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
-
-        const matchHint = String(options.matchHint || "").trim().toLowerCase();
-        if (matchHint) {
-          targetTab =
-            eligibleTabs.find(
-              (t) =>
-                String(t.url || "").toLowerCase().includes(matchHint) ||
-                String(t.title || "").toLowerCase().includes(matchHint),
-            ) || null;
-        }
-
-        if (!targetTab && options.fallbackUrl && /^https?:\/\//i.test(options.fallbackUrl)) {
-          const normalizedFallback = options.fallbackUrl.trim();
-          let fallbackHost = "";
-          try {
-            fallbackHost = new URL(normalizedFallback).hostname.toLowerCase();
-          } catch {
-            // ignore URL parse error
-          }
-          if (fallbackHost) {
-            targetTab =
-              eligibleTabs.find((t) =>
-                String(t.url || "").toLowerCase().includes(fallbackHost),
-              ) || null;
-          }
-          if (!targetTab) {
-            targetTab = await chrome.tabs.create({
-              url: normalizedFallback,
-              active: true,
-            });
-            await waitForTabComplete(targetTab.id, 8000);
-            targetTab = await chrome.tabs.get(targetTab.id).catch(() => targetTab);
-          }
-        }
-
-        if (!targetTab) {
-          targetTab = eligibleTabs[0] || null;
-        }
-      }
-
-      if (!targetTab) {
-        throw new Error(
-          "No external website tab is open. Open your target site in another Chrome tab (or set an Open Website URL) and try Pick from Tab again.",
-        );
-      }
-
-      // Focus the target Chrome window & tab cleanly so user sees the page immediately
-      try {
-        if (targetTab.windowId != null) {
-          const win = await chrome.windows.get(targetTab.windowId).catch(() => null);
-          await chrome.windows.update(targetTab.windowId, {
-            focused: true,
-            ...(win?.state === "minimized" ? { state: "normal" } : {}),
-          });
-        }
-        await chrome.tabs.update(targetTab.id, { active: true });
-      } catch (focusErr) {
-        console.warn("Could not bring target tab to front:", focusErr?.message);
-      }
-
       await waitForTabComplete(targetTab.id, 5000);
-      await sleep(160);
-
-      const freshTab = await chrome.tabs.get(targetTab.id).catch(() => targetTab);
-      if (isAppOrRestrictedUrl(freshTab?.url || "")) {
-        throw new Error(
-          `Cannot pick elements on browser-internal or app tab (${freshTab?.url || "unknown"}). Select a regular website tab instead.`,
-        );
-      }
+      await sleep(120);
 
       await chrome.scripting.executeScript({
         target: { tabId: targetTab.id },
         files: ["content.js"],
       });
 
-      // Keep MV3 service worker alive while user inspects and selects an element on the page
-      const keepAliveTimer = setInterval(() => {
-        try {
-          chrome.runtime.getPlatformInfo(() => {});
-        } catch {
-          // ignore keepalive failures
-        }
-      }, 15000);
+      const session = {
+        requestId,
+        targetTabId: targetTab.id,
+        targetUrl: targetTab.url,
+        originTabId,
+        originWindowId,
+        startedAt: Date.now(),
+      };
+      await setActivePickerSession(session);
 
-      let response;
-      try {
-        response = await chrome.tabs.sendMessage(targetTab.id, {
-          action: "PICK_ELEMENT",
-          payload: {
-            nodeType: options.nodeType || "",
-            nodeTitle: options.nodeTitle || "",
-            fieldLabel: options.fieldLabel || "Element Selector",
-            extractionMode: options.extractionMode || "",
-          },
-        });
-      } finally {
-        clearInterval(keepAliveTimer);
-        // Bring user focus back to the NCAP editor tab after selection or cancel
-        if (originTabId != null) {
-          try {
-            if (originWindowId != null) {
-              await chrome.windows.update(originWindowId, { focused: true });
-            }
-            await chrome.tabs.update(originTabId, { active: true });
-          } catch {
-            // Ignore if editor tab closed
-          }
-        }
+      const startResponse = await chrome.tabs.sendMessage(targetTab.id, {
+        action: "PICK_ELEMENT",
+        payload: {
+          requestId,
+          nodeType: options.nodeType || "",
+          nodeTitle: options.nodeTitle || "",
+          fieldLabel: options.fieldLabel || "Element Selector",
+          extractionMode: options.extractionMode || "",
+        },
+      });
+
+      if (!startResponse || startResponse.ok === false) {
+        await setActivePickerSession(null);
+        throw new Error(
+          startResponse?.error || "Could not launch visual picker on the selected tab.",
+        );
       }
 
-      sendResponse(
-        response
-          ? { ...response, tabId: targetTab.id }
-          : { ok: false, error: "No response from target tab." },
-      );
+      sendResponse({
+        ok: true,
+        started: true,
+        requestId,
+        tabId: targetTab.id,
+        url: targetTab.url,
+        title: targetTab.title || targetTab.url,
+      });
     })().catch((err) => {
       sendResponse({
         ok: false,
+        started: false,
+        requestId,
         error:
           err?.message ||
-          "Could not start element picker. Open a regular website tab in Chrome and try again.",
+          "Could not start element picker on the selected Chrome tab.",
       });
     });
+    return true;
+  }
+
+  if (message?.type === "PICKER_RESULT") {
+    const requestId = String(message.requestId || "").trim();
+    const rawResult = message.result || { ok: false, error: "Element picker failed." };
+    (async () => {
+      const session = await getActivePickerSession();
+      const targetTabId = session?.targetTabId ?? sender?.tab?.id ?? null;
+      const finalResult = {
+        ...rawResult,
+        ...(targetTabId != null ? { tabId: targetTabId } : {}),
+      };
+      if (requestId) {
+        await savePickerResult(requestId, finalResult);
+      }
+      if (session && (!requestId || session.requestId === requestId)) {
+        await setActivePickerSession(null);
+        await focusOriginEditorTab(session);
+        await pushPickerResultToOrigin(session, requestId || session.requestId, finalResult);
+      }
+      sendResponse({ ok: true });
+    })().catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === "GET_PICKER_RESULT") {
+    const requestId = String(message.requestId || "").trim();
+    (async () => {
+      const result = await getPickerResult(requestId);
+      if (result) {
+        sendResponse({ ok: true, done: true, result });
+        return;
+      }
+
+      const session = await getActivePickerSession();
+      if (session && session.requestId === requestId) {
+        const stillOpen = await chrome.tabs.get(session.targetTabId).catch(() => null);
+        if (!stillOpen) {
+          const closedResult = {
+            ok: false,
+            cancelled: true,
+            error: "Selected Chrome tab was closed.",
+          };
+          await savePickerResult(requestId, closedResult);
+          await setActivePickerSession(null);
+          await focusOriginEditorTab(session);
+          sendResponse({ ok: true, done: true, result: closedResult });
+          return;
+        }
+        sendResponse({ ok: true, done: false, active: true });
+        return;
+      }
+
+      sendResponse({
+        ok: true,
+        done: true,
+        result: {
+          ok: false,
+          cancelled: true,
+          error: "Element selection ended.",
+        },
+      });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        done: true,
+        result: { ok: false, error: err?.message || "Picker poll failed" },
+      });
+    });
+    return true;
+  }
+
+  if (message?.type === "CANCEL_PICK_ELEMENT") {
+    const requestId = String(message.requestId || "").trim();
+    cancelPickerSession(requestId, "Element selection stopped.")
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || "Failed to stop picker" }),
+      );
     return true;
   }
 

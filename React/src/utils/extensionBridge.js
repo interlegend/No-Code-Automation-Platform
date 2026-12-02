@@ -265,7 +265,7 @@ export async function listEligibleTabs(timeoutMs = 1200) {
         extensionDetected: true,
         tabs: [],
         error:
-          "Extension did not respond to tab list request. Reload the unpacked extension (v1.2.0) in chrome://extensions and refresh this page.",
+          "Extension did not respond to tab list request. Reload the unpacked extension (v1.2.1) in chrome://extensions and refresh this page.",
       });
     }, timeoutMs);
 
@@ -302,109 +302,153 @@ export async function listEligibleTabs(timeoutMs = 1200) {
   });
 }
 
-export async function focusChromeTab(tabId, timeoutMs = 1500) {
-  const extensionDetected = await pingExtensionBridge(400);
-  if (!extensionDetected) {
-    return {
-      ok: false,
-      error: "Chrome Extension bridge not detected.",
-    };
-  }
-
-  const requestId = `focus_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  return await new Promise((resolve) => {
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener("message", handleMessage);
-      resolve({ ok: false, error: "Timed out switching Chrome tab focus." });
-    }, timeoutMs);
-
-    function handleMessage(event) {
-      if (event.source !== window) return;
-      if (
-        event.data?.source === "NCAP_EXTENSION" &&
-        event.data?.type === "TAB_FOCUSED" &&
-        event.data?.requestId === requestId
-      ) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        window.removeEventListener("message", handleMessage);
-        resolve(event.data.result || { ok: false });
-      }
-    }
-
-    window.addEventListener("message", handleMessage);
-    window.postMessage(
-      {
-        source: "NCAP_APP",
-        type: "FOCUS_TAB",
-        requestId,
-        tabId,
-      },
-      window.location.origin,
-    );
-  });
-}
-
-export async function pickElementFromActiveTab(options = {}, timeoutMs = 90000) {
-  const normalizedOptions =
-    typeof options === "number" ? {} : options || {};
-  const effectiveTimeout =
-    typeof options === "number" ? options : timeoutMs;
-
-  const extensionDetected = await pingExtensionBridge(400);
-  if (!extensionDetected) {
-    return {
-      ok: false,
-      error:
-        "Final Form Bridge Chrome Extension was not detected. Enable or reload the unpacked extension in chrome://extensions and refresh this page.",
-    };
-  }
-
+export function startElementPickerSession(options = {}, startTimeoutMs = 4500) {
   const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  return await new Promise((resolve) => {
-    let settled = false;
+  let settled = false;
+  let pollInterval = null;
+  let startTimer = null;
+  let maxTimer = null;
+  let messageHandler = null;
+  let resolvePromise = null;
 
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener("message", handleMessage);
-      resolve({
-        ok: false,
-        error: "Element picker timed out after 90 seconds.",
-      });
-    }, effectiveTimeout);
-
-    function handleMessage(event) {
-      if (event.source !== window) return;
-      if (
-        event.data?.source === "NCAP_EXTENSION" &&
-        event.data?.type === "ELEMENT_PICKED" &&
-        event.data?.requestId === requestId
-      ) {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        window.removeEventListener("message", handleMessage);
-        resolve(
-          event.data.result || { ok: false, error: "Element picker failed." },
-        );
-      }
+  const cleanup = () => {
+    if (startTimer) {
+      clearTimeout(startTimer);
+      startTimer = null;
     }
+    if (maxTimer) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    if (pollInterval) {
+      clearInterval(pollInterval);
+      pollInterval = null;
+    }
+    if (messageHandler) {
+      window.removeEventListener("message", messageHandler);
+      messageHandler = null;
+    }
+  };
 
-    window.addEventListener("message", handleMessage);
-    window.postMessage(
-      {
-        source: "NCAP_APP",
-        type: "PICK_ELEMENT",
-        requestId,
-        options: normalizedOptions,
-      },
-      window.location.origin,
-    );
+  const finish = (result) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolvePromise?.(result);
+  };
+
+  const cancel = () => {
+    if (settled) return;
+    try {
+      window.postMessage(
+        {
+          source: "NCAP_APP",
+          type: "CANCEL_PICK_ELEMENT",
+          requestId,
+        },
+        window.location.origin,
+      );
+    } catch {
+      // ignore postMessage failures
+    }
+    finish({
+      ok: false,
+      cancelled: true,
+      error: "Element selection stopped.",
+    });
+  };
+
+  const promise = new Promise((resolve) => {
+    resolvePromise = resolve;
+
+    pingExtensionBridge(400).then((extensionDetected) => {
+      if (settled) return;
+      if (!extensionDetected) {
+        finish({
+          ok: false,
+          error:
+            "Final Form Bridge Chrome Extension was not detected. Enable or reload the unpacked extension (v1.2.1) in chrome://extensions and refresh this page.",
+        });
+        return;
+      }
+
+      let started = false;
+
+      startTimer = setTimeout(() => {
+        if (!started && !settled) {
+          finish({
+            ok: false,
+            error:
+              "Extension did not respond to picker start. Reload the unpacked extension (v1.2.1) in chrome://extensions and refresh this page.",
+          });
+        }
+      }, startTimeoutMs);
+
+      maxTimer = setTimeout(() => {
+        cancel();
+      }, 180000);
+
+      messageHandler = (event) => {
+        if (event.source !== window || settled) return;
+        const data = event.data;
+        if (!data || data.source !== "NCAP_EXTENSION" || data.requestId !== requestId) {
+          return;
+        }
+
+        if (data.type === "ELEMENT_PICK_STARTED") {
+          if (startTimer) {
+            clearTimeout(startTimer);
+            startTimer = null;
+          }
+          const startRes = data.result || {};
+          if (!startRes.ok) {
+            finish({
+              ok: false,
+              error: startRes.error || "Could not start element picker on that Chrome tab.",
+            });
+            return;
+          }
+          started = true;
+          pollInterval = setInterval(() => {
+            if (settled) return;
+            window.postMessage(
+              {
+                source: "NCAP_APP",
+                type: "GET_PICKER_RESULT",
+                requestId,
+              },
+              window.location.origin,
+            );
+          }, 400);
+          return;
+        }
+
+        if (data.type === "PICKER_RESULT_STATUS") {
+          const statusRes = data.result || {};
+          if (statusRes.done && statusRes.result) {
+            finish(statusRes.result);
+          }
+          return;
+        }
+
+        if (data.type === "ELEMENT_PICKED") {
+          finish(data.result || { ok: false, error: "Element picker failed." });
+        }
+      };
+
+      window.addEventListener("message", messageHandler);
+      window.postMessage(
+        {
+          source: "NCAP_APP",
+          type: "START_PICK_ELEMENT",
+          requestId,
+          options,
+        },
+        window.location.origin,
+      );
+    });
   });
+
+  return { requestId, promise, cancel };
 }
+

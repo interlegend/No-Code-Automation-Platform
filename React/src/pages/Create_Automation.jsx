@@ -191,7 +191,6 @@ function Create_Automation() {
           selectedNode={selectedNode}
           setSelectedNode={setSelectedNode}
           setNodes={setNodes}
-          nodes={nodes}
         />
       </div>
     </div>

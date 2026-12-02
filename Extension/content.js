@@ -1,4 +1,5 @@
-const NCAP_CONTENT_VERSION = 5;
+(() => {
+var NCAP_CONTENT_VERSION = 6;
 if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
   if (
     window.__ncapMessageListener &&
@@ -558,12 +559,17 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
       activePickerCleanup(false);
     }
 
+    const requestId = payload?.requestId ? String(payload.requestId) : "";
     const nodeType = String(payload?.nodeType || "").toLowerCase();
     const nodeTitle = String(payload?.nodeTitle || "").trim();
     const extractionMode = String(payload?.extractionMode || "").trim();
 
     return new Promise((resolve) => {
       const root = document.body || document.documentElement;
+      if (!root) {
+        resolve({ ok: false, error: "Page body is not ready yet." });
+        return;
+      }
 
       const zonesLayer = document.createElement("div");
       zonesLayer.id = "ncap-picker-zones";
@@ -642,7 +648,7 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
 
       const modeBadgeText = nodeTitle
         ? `Picking for ${nodeTitle}${extractionMode ? ` (${extractionMode})` : ""}`
-        : "NCAP Visual Selector";
+        : "NCAP Element Picker";
 
       banner.innerHTML = `
         <span style="background:#4338CA;color:#E0E7FF;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;"></span>
@@ -665,10 +671,28 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
       let childHistory = [];
       let settled = false;
 
+      const emitResult = (result) => {
+        if (requestId) {
+          try {
+            chrome.runtime.sendMessage({
+              type: "PICKER_RESULT",
+              requestId,
+              result,
+            });
+          } catch {
+            // Ignore extension context disconnected errors
+          }
+        }
+        resolve(result);
+      };
+
       const renderZones = () => {
         zonesLayer.innerHTML = "";
         if (!showZones) return;
-        const candidates = getVisualZoneCandidates(nodeType, extractionMode);
+        const candidates = getVisualZoneCandidates(nodeType, extractionMode).slice(
+          0,
+          45,
+        );
         const frag = document.createDocumentFragment();
         for (const { el, rect } of candidates) {
           const roleLabel = getElementRoleLabel(el);
@@ -837,17 +861,17 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
         tooltip.appendChild(hintDiv);
 
         tooltip.style.display = "block";
-        const tipHeight = tooltip.offsetHeight || 68;
+        const tipHeight = 76;
         const tipTop =
-          rect.top >= tipHeight + 14
+          rect.top >= tipHeight + 68
             ? rect.top - tipHeight - 8
-            : Math.min(window.innerHeight - tipHeight - 8, rect.bottom + 8);
+            : Math.min(window.innerHeight - tipHeight - 12, rect.bottom + 8);
         const tipLeft = Math.max(
           8,
           Math.min(rect.left, window.innerWidth - 370),
         );
         tooltip.style.left = `${tipLeft}px`;
-        tooltip.style.top = `${Math.max(58, tipTop)}px`;
+        tooltip.style.top = `${Math.max(62, tipTop)}px`;
       };
 
       const expandToParent = () => {
@@ -893,19 +917,22 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
         if (settled) return;
         settled = true;
         cleanup();
-        resolve(result);
+        emitResult(result);
       };
 
       activePickerCleanup = (silent) => {
         if (settled) return;
         settled = true;
         cleanup();
+        const cancelResult = {
+          ok: false,
+          cancelled: true,
+          error: "Element selection cancelled.",
+        };
         if (!silent) {
-          resolve({
-            ok: false,
-            cancelled: true,
-            error: "Element selection cancelled.",
-          });
+          emitResult(cancelResult);
+        } else {
+          resolve(cancelResult);
         }
       };
 
@@ -937,7 +964,7 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
       };
 
       const onClick = (e) => {
-        if (e.target?.id === "ncap-picker-cancel") {
+        if (e.target?.closest?.("#ncap-picker-cancel")) {
           e.preventDefault();
           e.stopPropagation();
           finish({
@@ -947,15 +974,16 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
           });
           return;
         }
-        if (e.target?.id === "ncap-picker-zones-btn") {
+        const zonesBtn = e.target?.closest?.("#ncap-picker-zones-btn");
+        if (zonesBtn) {
           e.preventDefault();
           e.stopPropagation();
           showZones = !showZones;
-          e.target.textContent = showZones ? "Zones: On" : "Zones: Off";
+          zonesBtn.textContent = showZones ? "Zones: On" : "Zones: Off";
           renderZones();
           return;
         }
-        if (e.target?.id === "ncap-picker-parent-btn") {
+        if (e.target?.closest?.("#ncap-picker-parent-btn")) {
           e.preventDefault();
           e.stopPropagation();
           expandToParent();
@@ -986,7 +1014,7 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
         );
         settled = true;
         setTimeout(() => {
-          resolve({
+          emitResult({
             ok: true,
             selector,
             tagName: targetEl.tagName,
@@ -996,7 +1024,7 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
             pageUrl: window.location.href,
             pageTitle: document.title || "",
           });
-        }, 260);
+        }, 200);
       };
 
       const onKeyDown = (e) => {
@@ -1047,8 +1075,16 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
       return { ok: true, title: document.title };
     }
 
+    if (action === "CANCEL_PICK_ELEMENT") {
+      if (typeof activePickerCleanup === "function") {
+        activePickerCleanup(true);
+      }
+      return { ok: true, cancelled: true };
+    }
+
     if (action === "PICK_ELEMENT") {
-      return await startElementPicker(message?.payload || {});
+      startElementPicker(message?.payload || {});
+      return { ok: true, started: true };
     }
 
     if (!selector) {
@@ -1434,3 +1470,4 @@ if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
 
   chrome.runtime.onMessage.addListener(window.__ncapMessageListener);
 }
+})();

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Final Form Bridge",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Connects Final Form with the Chrome browser and runs scheduled workflows in the background.",
 
   "permissions": ["tabs", "scripting", "alarms", "storage", "notifications"],

@@ -67,18 +67,22 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  if (event.data.type === "FOCUS_TAB") {
+  if (event.data.type === "START_PICK_ELEMENT") {
     chrome.runtime.sendMessage(
-      { type: "FOCUS_TAB", tabId: event.data.tabId },
+      {
+        type: "START_PICK_ELEMENT",
+        requestId: event.data.requestId,
+        options: event.data.options || {},
+      },
       (res) => {
         window.postMessage(
           {
             source: "NCAP_EXTENSION",
-            type: "TAB_FOCUSED",
+            type: "ELEMENT_PICK_STARTED",
             requestId: event.data.requestId,
             result: chrome.runtime.lastError
               ? { ok: false, error: chrome.runtime.lastError.message }
-              : res || { ok: false, error: "Could not focus tab" },
+              : res || { ok: false, error: "Could not start element picker" },
           },
           window.location.origin,
         );
@@ -87,21 +91,44 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  if (event.data.type === "PICK_ELEMENT") {
+  if (event.data.type === "GET_PICKER_RESULT") {
     chrome.runtime.sendMessage(
       {
-        type: "PICK_ELEMENT",
-        options: event.data.options || {},
+        type: "GET_PICKER_RESULT",
+        requestId: event.data.requestId,
       },
       (res) => {
         window.postMessage(
           {
             source: "NCAP_EXTENSION",
-            type: "ELEMENT_PICKED",
+            type: "PICKER_RESULT_STATUS",
+            requestId: event.data.requestId,
+            result: chrome.runtime.lastError
+              ? { ok: false, done: false, error: chrome.runtime.lastError.message }
+              : res || { ok: false, done: false },
+          },
+          window.location.origin,
+        );
+      },
+    );
+    return;
+  }
+
+  if (event.data.type === "CANCEL_PICK_ELEMENT") {
+    chrome.runtime.sendMessage(
+      {
+        type: "CANCEL_PICK_ELEMENT",
+        requestId: event.data.requestId,
+      },
+      (res) => {
+        window.postMessage(
+          {
+            source: "NCAP_EXTENSION",
+            type: "ELEMENT_PICK_CANCELLED",
             requestId: event.data.requestId,
             result: chrome.runtime.lastError
               ? { ok: false, error: chrome.runtime.lastError.message }
-              : res || { ok: false, error: "Element picker failed" },
+              : res || { ok: true, cancelled: true },
           },
           window.location.origin,
         );
@@ -145,3 +172,20 @@ window.addEventListener("message", (event) => {
     );
   }
 });
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "PICKER_RESULT_PUSH") {
+    window.postMessage(
+      {
+        source: "NCAP_EXTENSION",
+        type: "ELEMENT_PICKED",
+        requestId: message.requestId,
+        result: message.result || { ok: false, error: "Element picker failed" },
+      },
+      window.location.origin,
+    );
+    sendResponse({ ok: true });
+    return true;
+  }
+});
+
