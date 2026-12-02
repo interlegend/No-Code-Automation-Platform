@@ -11,6 +11,7 @@ import { maskSecretToken } from "./database/userSettings.js";
 import {
   isValidTelegramBotToken,
   sendTelegramMessage,
+  detectTelegramChatId,
 } from "./notifications/telegram.js";
 
 const TEST_DOMAIN = "@phase2.example.test";
@@ -317,6 +318,52 @@ test("Phase 2: Telegram sender validates tokens, redacts secrets on error, and m
     /Bot Token is not configured/,
   );
 
+  // Reject bot's own ID as Chat ID
+  await assert.rejects(
+    () =>
+      sendTelegramMessage({
+        botToken: SAMPLE_VALID_TOKEN,
+        chatId: "123456789",
+        text: "Hello",
+      }),
+    /cannot message themselves/,
+  );
+
+  // Detect private user Chat ID cleanly from getUpdates
+  const detected = await detectTelegramChatId({
+    botToken: SAMPLE_VALID_TOKEN,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        result: [
+          {
+            update_id: 1,
+            message: {
+              from: { id: 123456789, is_bot: true },
+              chat: { id: 123456789, type: "private" },
+            },
+          },
+          {
+            update_id: 2,
+            message: {
+              from: { id: 987654321, is_bot: false },
+              chat: {
+                id: 987654321,
+                type: "private",
+                first_name: "Alex",
+                username: "alex_dev",
+              },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+  assert.equal(detected.chatId, "987654321");
+  assert.match(detected.label, /Alex/);
+
   // Verify token is redacted even if upstream URL/error text included it
   const failingFetch = async () => ({
     ok: false,
@@ -354,6 +401,14 @@ test("Phase 2 HTTP API: Execution History recording, Settings secret masking, an
         channel: "Telegram",
         messageId: 4042,
         chatId,
+      };
+    },
+    detectTelegramChat: async ({ botToken }) => {
+      assert.equal(botToken, SAMPLE_VALID_TOKEN);
+      return {
+        chatId: "555666777",
+        chatType: "private",
+        label: "Alice",
       };
     },
   });
@@ -441,7 +496,24 @@ test("Phase 2 HTTP API: Execution History recording, Settings secret masking, an
   assert.equal(bobSettingsBody.settings.hasSavedToken, false);
   assert.equal(bobSettingsBody.settings.telegramChatId, "");
 
-  // 2. User A sends test notification using saved server-side credentials
+  // 2. User A auto-detects Chat ID and sends test notification using saved server-side credentials
+  const detectRes = await fetch(
+    `${srv.baseUrl}/api/settings/notifications/detect-chat`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: srv.baseUrl,
+        Cookie: cookieA,
+      },
+      body: JSON.stringify({}),
+    },
+  );
+  assert.equal(detectRes.status, 200);
+  const detectBody = await detectRes.json();
+  assert.equal(detectBody.chatId, "555666777");
+  assert.ok(!JSON.stringify(detectBody).includes(SAMPLE_VALID_TOKEN));
+
   const testNotifyRes = await fetch(
     `${srv.baseUrl}/api/settings/notifications/test`,
     {

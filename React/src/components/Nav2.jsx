@@ -3,6 +3,7 @@ import { useState } from "react";
 import { startExtensionRelay } from "../utils/extensionBridge.js";
 import { apiFetch } from "../utils/apiClient.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import TelegramSettingsCard from "./TelegramSettingsCard.jsx";
 
 function Nav2({
   nodes,
@@ -43,6 +44,9 @@ function Nav2({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [inspectingRunId, setInspectingRunId] = useState(null);
+
+  // Telegram settings modal state
+  const [showTelegramModal, setShowTelegramModal] = useState(false);
 
   // Non-blocking status / error banner (works cleanly inside iframes)
   const [feedback, setFeedback] = useState(null);
@@ -379,6 +383,13 @@ function Nav2({
           </button>
           <button
             type="button"
+            className="py-1.5 px-3 rounded-xl hover:bg-indigo-50 transition border border-gray-300 cursor-pointer font-medium"
+            onClick={() => setShowTelegramModal(true)}
+          >
+            Telegram
+          </button>
+          <button
+            type="button"
             disabled={isRunning}
             className={`py-1.5 px-3 rounded-xl transition text-white font-semibold ${isRunning ? "bg-indigo-400 cursor-not-allowed" : "bg-indigo-600 hover:bg-indigo-700 cursor-pointer"}`}
             onClick={run}
@@ -398,21 +409,33 @@ function Nav2({
       {feedback && (
         <div
           role={feedback.type === "error" ? "alert" : "status"}
-          className={`px-5 py-2.5 text-sm font-medium flex items-center justify-between border-b ${
+          className={`px-5 py-2.5 text-sm font-medium flex items-center justify-between gap-3 border-b ${
             feedback.type === "error"
               ? "bg-red-50 border-red-200 text-red-700"
               : "bg-green-50 border-green-200 text-green-800"
           }`}
         >
           <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="ml-4 px-2 py-0.5 rounded hover:bg-black/5 cursor-pointer font-bold"
-            aria-label="Dismiss message"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {feedback.type === "error" &&
+              /(telegram|chat id|bot)/i.test(feedback.message || "") && (
+                <button
+                  type="button"
+                  onClick={() => setShowTelegramModal(true)}
+                  className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Fix Telegram Settings
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="px-2 py-0.5 rounded hover:bg-black/5 cursor-pointer font-bold"
+              aria-label="Dismiss message"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -708,6 +731,27 @@ function Nav2({
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showTelegramModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Telegram Notification Settings"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto">
+            <TelegramSettingsCard
+              onClose={() => setShowTelegramModal(false)}
+              onSaved={() =>
+                showFeedback(
+                  "success",
+                  "Telegram settings updated. You can now re-run your workflow.",
+                )
+              }
+            />
           </div>
         </div>
       )}

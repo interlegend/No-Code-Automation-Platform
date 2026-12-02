@@ -47,6 +47,7 @@ import {
 import {
   isValidTelegramBotToken,
   sendTelegramMessage,
+  detectTelegramChatId,
 } from "./notifications/telegram.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
 import {
@@ -667,6 +668,38 @@ function createApp(options = {}) {
         res.status(400).json({
           status: "error",
           message: err.message || "Failed to send test notification",
+        });
+      }
+    },
+  );
+
+  app.post(
+    "/api/settings/notifications/detect-chat",
+    requireAuth,
+    requireSameOrigin,
+    async (req, res) => {
+      try {
+        const saved = getUserNotificationSettings(req.user.id);
+        const bodyToken =
+          typeof req.body?.telegramBotToken === "string"
+            ? req.body.telegramBotToken.trim()
+            : "";
+        const botToken =
+          bodyToken ||
+          saved.telegramBotToken ||
+          (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+
+        const detector = options.detectTelegramChat || detectTelegramChatId;
+        const detected = await detector({ botToken });
+
+        res.status(200).json({
+          status: "ok",
+          ...detected,
+        });
+      } catch (err) {
+        res.status(400).json({
+          status: "error",
+          message: err.message || "Could not detect Telegram Chat ID",
         });
       }
     },
