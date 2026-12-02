@@ -236,7 +236,7 @@ test("Phase 4: Website Text Change Watcher template executes end-to-end with bas
   }
 });
 
-test("Phase 4: Selector picker wiring exists consistently across Extension and React bridge", () => {
+test("Phase 4: Selector picker, tab list, and visual boundary wiring exist consistently across Extension and React bridge", () => {
   const contentJs = fs.readFileSync(
     path.join(rootDir, "Extension/content.js"),
     "utf8",
@@ -254,12 +254,80 @@ test("Phase 4: Selector picker wiring exists consistently across Extension and R
     "utf8",
   );
 
+  assert.match(contentJs, /NCAP_CONTENT_VERSION/);
   assert.match(contentJs, /action === "PICK_ELEMENT"/);
   assert.match(contentJs, /function generateCssSelector/);
   assert.match(contentJs, /function startElementPicker/);
+  assert.match(contentJs, /function getVisualZoneCandidates/);
+  assert.match(contentJs, /ncap-picker-zones/);
+  assert.match(contentJs, /expandToParent/);
   assert.match(backgroundJs, /message\?\.type === "PICK_ELEMENT"/);
+  assert.match(backgroundJs, /message\?\.type === "LIST_TABS"/);
+  assert.match(backgroundJs, /message\?\.type === "FOCUS_TAB"/);
   assert.match(bridgeContentJs, /event\.data\.type === "PICK_ELEMENT"/);
+  assert.match(bridgeContentJs, /event\.data\.type === "LIST_TABS"/);
+  assert.match(bridgeContentJs, /event\.data\.type === "FOCUS_TAB"/);
   assert.match(bridgeContentJs, /type: "ELEMENT_PICKED"/);
   assert.match(extBridgeJs, /export async function pickElementFromActiveTab/);
-  assert.match(extBridgeJs, /type: "PICK_ELEMENT"/);
+  assert.match(extBridgeJs, /export async function listEligibleTabs/);
+  assert.match(extBridgeJs, /export async function focusChromeTab/);
+});
+
+test("Phase 4: Visual guidance covers all 26 block types and helper utilities resolve variables and tabs cleanly", async () => {
+  const {
+    NODE_GUIDANCE,
+    getNodeGuidance,
+    collectWorkflowVariables,
+    deriveTabContextFromWorkflow,
+  } = await import("../React/src/utils/nodeGuidance.js");
+
+  const allNodeTypes = [
+    "start",
+    "schedule",
+    "interval",
+    "webhook",
+    "target_tab",
+    "openwebsite",
+    "click",
+    "text",
+    "find_element",
+    "read_text",
+    "extract_data",
+    "condition",
+    "switch",
+    "loop",
+    "error_handling",
+    "wait",
+    "for_each",
+    "stop",
+    "set_variable",
+    "get_variable",
+    "calculate",
+    "format",
+    "compare_diff",
+    "save_value",
+    "get_value",
+    "send_notification",
+  ];
+
+  assert.equal(allNodeTypes.length, 26);
+  for (const type of allNodeTypes) {
+    assert.ok(NODE_GUIDANCE[type], `Missing visual guidance for node type "${type}"`);
+    const g = getNodeGuidance(type);
+    assert.ok(g.summary && g.summary.length > 10);
+    assert.ok(Array.isArray(g.steps) && g.steps.length >= 1);
+  }
+
+  const tpl = getTemplateById("ffcs-slot-monitor");
+  const vars = collectWorkflowVariables(tpl.nodes, "ffcs-5");
+  assert.ok(vars.includes("slot_status"));
+  assert.ok(vars.includes("diff.hasChanged"));
+  assert.ok(vars.includes("diff.summaryText"));
+
+  const tabCtx = deriveTabContextFromWorkflow(tpl.nodes, [
+    { id: 10, title: "Google", url: "https://google.com" },
+    { id: 20, title: "VTOP Academics", url: "https://vtop.vit.ac.in/vtop" },
+  ]);
+  assert.equal(tabCtx.suggestedTab?.id, 20);
+  assert.equal(tabCtx.matchHint, "vtop");
 });

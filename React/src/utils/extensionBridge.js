@@ -240,7 +240,122 @@ export async function clearExtensionScheduler() {
   });
 }
 
-export async function pickElementFromActiveTab(timeoutMs = 60000) {
+export async function listEligibleTabs(timeoutMs = 1200) {
+  const extensionDetected = await pingExtensionBridge(400);
+  if (!extensionDetected) {
+    return {
+      ok: false,
+      extensionDetected: false,
+      tabs: [],
+      error:
+        "Final Form Bridge Chrome Extension was not detected. Enable or reload the unpacked extension in chrome://extensions and refresh this page.",
+    };
+  }
+
+  const requestId = `tabs_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return await new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      resolve({
+        ok: false,
+        extensionDetected: true,
+        tabs: [],
+        error:
+          "Extension did not respond to tab list request. Reload the unpacked extension (v1.2.0) in chrome://extensions and refresh this page.",
+      });
+    }, timeoutMs);
+
+    function handleMessage(event) {
+      if (event.source !== window) return;
+      if (
+        event.data?.source === "NCAP_EXTENSION" &&
+        event.data?.type === "TABS_LISTED" &&
+        event.data?.requestId === requestId
+      ) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", handleMessage);
+        const result = event.data.result || {};
+        resolve({
+          ok: Boolean(result.ok),
+          extensionDetected: true,
+          tabs: Array.isArray(result.tabs) ? result.tabs : [],
+          error: result.error || null,
+        });
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    window.postMessage(
+      {
+        source: "NCAP_APP",
+        type: "LIST_TABS",
+        requestId,
+      },
+      window.location.origin,
+    );
+  });
+}
+
+export async function focusChromeTab(tabId, timeoutMs = 1500) {
+  const extensionDetected = await pingExtensionBridge(400);
+  if (!extensionDetected) {
+    return {
+      ok: false,
+      error: "Chrome Extension bridge not detected.",
+    };
+  }
+
+  const requestId = `focus_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return await new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      resolve({ ok: false, error: "Timed out switching Chrome tab focus." });
+    }, timeoutMs);
+
+    function handleMessage(event) {
+      if (event.source !== window) return;
+      if (
+        event.data?.source === "NCAP_EXTENSION" &&
+        event.data?.type === "TAB_FOCUSED" &&
+        event.data?.requestId === requestId
+      ) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", handleMessage);
+        resolve(event.data.result || { ok: false });
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    window.postMessage(
+      {
+        source: "NCAP_APP",
+        type: "FOCUS_TAB",
+        requestId,
+        tabId,
+      },
+      window.location.origin,
+    );
+  });
+}
+
+export async function pickElementFromActiveTab(options = {}, timeoutMs = 90000) {
+  const normalizedOptions =
+    typeof options === "number" ? {} : options || {};
+  const effectiveTimeout =
+    typeof options === "number" ? options : timeoutMs;
+
   const extensionDetected = await pingExtensionBridge(400);
   if (!extensionDetected) {
     return {
@@ -260,9 +375,9 @@ export async function pickElementFromActiveTab(timeoutMs = 60000) {
       window.removeEventListener("message", handleMessage);
       resolve({
         ok: false,
-        error: "Element picker timed out after 60 seconds.",
+        error: "Element picker timed out after 90 seconds.",
       });
-    }, timeoutMs);
+    }, effectiveTimeout);
 
     function handleMessage(event) {
       if (event.source !== window) return;
@@ -287,6 +402,7 @@ export async function pickElementFromActiveTab(timeoutMs = 60000) {
         source: "NCAP_APP",
         type: "PICK_ELEMENT",
         requestId,
+        options: normalizedOptions,
       },
       window.location.origin,
     );

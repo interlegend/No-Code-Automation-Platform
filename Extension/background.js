@@ -518,33 +518,220 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "PICK_ELEMENT") {
+  if (message?.type === "LIST_TABS") {
     (async () => {
-      const targetTab = await resolveTargetTab(null);
-      try {
-        await chrome.tabs.update(targetTab.id, { active: true });
-        if (targetTab.windowId != null) {
-          await chrome.windows.update(targetTab.windowId, { focused: true });
-        }
-      } catch {
-        // Ignore window focus errors
+      const originTabId = sender?.tab?.id;
+      const allTabs = await chrome.tabs.query({});
+      const eligible = allTabs
+        .filter(
+          (t) =>
+            t &&
+            t.id !== originTabId &&
+            t.url &&
+            /^https?:\/\//i.test(t.url) &&
+            !isAppOrRestrictedUrl(t.url),
+        )
+        .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))
+        .map((t) => ({
+          id: t.id,
+          windowId: t.windowId,
+          title: t.title || t.url,
+          url: t.url,
+          active: Boolean(t.active),
+          lastAccessed: t.lastAccessed || 0,
+        }));
+      sendResponse({ ok: true, tabs: eligible });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        tabs: [],
+        error: err?.message || "Failed to list Chrome tabs.",
+      });
+    });
+    return true;
+  }
+
+  if (message?.type === "FOCUS_TAB") {
+    (async () => {
+      const targetTab = await chrome.tabs.get(message.tabId);
+      if (!targetTab) {
+        throw new Error("Selected Chrome tab is no longer open.");
       }
-      await waitForTabComplete(targetTab.id, 3000);
+      if (targetTab.windowId != null) {
+        const win = await chrome.windows.get(targetTab.windowId).catch(() => null);
+        await chrome.windows.update(targetTab.windowId, {
+          focused: true,
+          ...(win?.state === "minimized" ? { state: "normal" } : {}),
+        });
+      }
+      await chrome.tabs.update(targetTab.id, { active: true });
+      sendResponse({ ok: true, tabId: targetTab.id, url: targetTab.url });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        error: err?.message || "Could not switch focus to that Chrome tab.",
+      });
+    });
+    return true;
+  }
+
+  if (message?.type === "PICK_ELEMENT") {
+    const options = message.options || {};
+    const originTabId = sender?.tab?.id;
+    const originWindowId = sender?.tab?.windowId;
+
+    (async () => {
+      let targetTab = null;
+
+      if (options.tabId != null) {
+        try {
+          const explicitTab = await chrome.tabs.get(Number(options.tabId));
+          if (
+            explicitTab &&
+            explicitTab.url &&
+            /^https?:\/\//i.test(explicitTab.url) &&
+            !isAppOrRestrictedUrl(explicitTab.url)
+          ) {
+            targetTab = explicitTab;
+          }
+        } catch {
+          // Tab may have been closed; fall through to search/fallback
+        }
+      }
+
+      if (!targetTab) {
+        const allTabs = await chrome.tabs.query({});
+        const eligibleTabs = allTabs
+          .filter(
+            (t) =>
+              t &&
+              t.id !== originTabId &&
+              t.url &&
+              /^https?:\/\//i.test(t.url) &&
+              !isAppOrRestrictedUrl(t.url),
+          )
+          .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0));
+
+        const matchHint = String(options.matchHint || "").trim().toLowerCase();
+        if (matchHint) {
+          targetTab =
+            eligibleTabs.find(
+              (t) =>
+                String(t.url || "").toLowerCase().includes(matchHint) ||
+                String(t.title || "").toLowerCase().includes(matchHint),
+            ) || null;
+        }
+
+        if (!targetTab && options.fallbackUrl && /^https?:\/\//i.test(options.fallbackUrl)) {
+          const normalizedFallback = options.fallbackUrl.trim();
+          let fallbackHost = "";
+          try {
+            fallbackHost = new URL(normalizedFallback).hostname.toLowerCase();
+          } catch {
+            // ignore URL parse error
+          }
+          if (fallbackHost) {
+            targetTab =
+              eligibleTabs.find((t) =>
+                String(t.url || "").toLowerCase().includes(fallbackHost),
+              ) || null;
+          }
+          if (!targetTab) {
+            targetTab = await chrome.tabs.create({
+              url: normalizedFallback,
+              active: true,
+            });
+            await waitForTabComplete(targetTab.id, 8000);
+            targetTab = await chrome.tabs.get(targetTab.id).catch(() => targetTab);
+          }
+        }
+
+        if (!targetTab) {
+          targetTab = eligibleTabs[0] || null;
+        }
+      }
+
+      if (!targetTab) {
+        throw new Error(
+          "No external website tab is open. Open your target site in another Chrome tab (or set an Open Website URL) and try Pick from Tab again.",
+        );
+      }
+
+      // Focus the target Chrome window & tab cleanly so user sees the page immediately
+      try {
+        if (targetTab.windowId != null) {
+          const win = await chrome.windows.get(targetTab.windowId).catch(() => null);
+          await chrome.windows.update(targetTab.windowId, {
+            focused: true,
+            ...(win?.state === "minimized" ? { state: "normal" } : {}),
+          });
+        }
+        await chrome.tabs.update(targetTab.id, { active: true });
+      } catch (focusErr) {
+        console.warn("Could not bring target tab to front:", focusErr?.message);
+      }
+
+      await waitForTabComplete(targetTab.id, 5000);
+      await sleep(160);
+
+      const freshTab = await chrome.tabs.get(targetTab.id).catch(() => targetTab);
+      if (isAppOrRestrictedUrl(freshTab?.url || "")) {
+        throw new Error(
+          `Cannot pick elements on browser-internal or app tab (${freshTab?.url || "unknown"}). Select a regular website tab instead.`,
+        );
+      }
+
       await chrome.scripting.executeScript({
         target: { tabId: targetTab.id },
         files: ["content.js"],
       });
-      const response = await chrome.tabs.sendMessage(targetTab.id, {
-        action: "PICK_ELEMENT",
-        payload: {},
-      });
-      sendResponse(response || { ok: false, error: "No response from page" });
+
+      // Keep MV3 service worker alive while user inspects and selects an element on the page
+      const keepAliveTimer = setInterval(() => {
+        try {
+          chrome.runtime.getPlatformInfo(() => {});
+        } catch {
+          // ignore keepalive failures
+        }
+      }, 15000);
+
+      let response;
+      try {
+        response = await chrome.tabs.sendMessage(targetTab.id, {
+          action: "PICK_ELEMENT",
+          payload: {
+            nodeType: options.nodeType || "",
+            nodeTitle: options.nodeTitle || "",
+            fieldLabel: options.fieldLabel || "Element Selector",
+            extractionMode: options.extractionMode || "",
+          },
+        });
+      } finally {
+        clearInterval(keepAliveTimer);
+        // Bring user focus back to the NCAP editor tab after selection or cancel
+        if (originTabId != null) {
+          try {
+            if (originWindowId != null) {
+              await chrome.windows.update(originWindowId, { focused: true });
+            }
+            await chrome.tabs.update(originTabId, { active: true });
+          } catch {
+            // Ignore if editor tab closed
+          }
+        }
+      }
+
+      sendResponse(
+        response
+          ? { ...response, tabId: targetTab.id }
+          : { ok: false, error: "No response from target tab." },
+      );
     })().catch((err) => {
       sendResponse({
         ok: false,
         error:
           err?.message ||
-          "Could not start element picker. Open a regular http/https website tab first.",
+          "Could not start element picker. Open a regular website tab in Chrome and try again.",
       });
     });
     return true;

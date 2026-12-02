@@ -50,20 +50,63 @@ window.addEventListener("message", (event) => {
     return;
   }
 
-  if (event.data.type === "PICK_ELEMENT") {
-    chrome.runtime.sendMessage({ type: "PICK_ELEMENT" }, (res) => {
+  if (event.data.type === "LIST_TABS") {
+    chrome.runtime.sendMessage({ type: "LIST_TABS" }, (res) => {
       window.postMessage(
         {
           source: "NCAP_EXTENSION",
-          type: "ELEMENT_PICKED",
+          type: "TABS_LISTED",
           requestId: event.data.requestId,
           result: chrome.runtime.lastError
-            ? { ok: false, error: chrome.runtime.lastError.message }
-            : res || { ok: false, error: "Element picker failed" },
+            ? { ok: false, tabs: [], error: chrome.runtime.lastError.message }
+            : res || { ok: false, tabs: [], error: "Could not list tabs" },
         },
         window.location.origin,
       );
     });
+    return;
+  }
+
+  if (event.data.type === "FOCUS_TAB") {
+    chrome.runtime.sendMessage(
+      { type: "FOCUS_TAB", tabId: event.data.tabId },
+      (res) => {
+        window.postMessage(
+          {
+            source: "NCAP_EXTENSION",
+            type: "TAB_FOCUSED",
+            requestId: event.data.requestId,
+            result: chrome.runtime.lastError
+              ? { ok: false, error: chrome.runtime.lastError.message }
+              : res || { ok: false, error: "Could not focus tab" },
+          },
+          window.location.origin,
+        );
+      },
+    );
+    return;
+  }
+
+  if (event.data.type === "PICK_ELEMENT") {
+    chrome.runtime.sendMessage(
+      {
+        type: "PICK_ELEMENT",
+        options: event.data.options || {},
+      },
+      (res) => {
+        window.postMessage(
+          {
+            source: "NCAP_EXTENSION",
+            type: "ELEMENT_PICKED",
+            requestId: event.data.requestId,
+            result: chrome.runtime.lastError
+              ? { ok: false, error: chrome.runtime.lastError.message }
+              : res || { ok: false, error: "Element picker failed" },
+          },
+          window.location.origin,
+        );
+      },
+    );
     return;
   }
 

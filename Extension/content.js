@@ -1,8 +1,13 @@
-if (
-  !window.__ncapMessageListener ||
-  !chrome?.runtime?.onMessage?.hasListener?.(window.__ncapMessageListener)
-) {
-  console.log("Final Form content script loaded!");
+const NCAP_CONTENT_VERSION = 5;
+if (window.__ncapContentVersion !== NCAP_CONTENT_VERSION) {
+  if (
+    window.__ncapMessageListener &&
+    chrome?.runtime?.onMessage?.hasListener?.(window.__ncapMessageListener)
+  ) {
+    chrome.runtime.onMessage.removeListener(window.__ncapMessageListener);
+  }
+  window.__ncapContentVersion = NCAP_CONTENT_VERSION;
+  console.log("Final Form content script loaded (v" + NCAP_CONTENT_VERSION + ")!");
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -371,43 +376,244 @@ if (
 
   let activePickerCleanup = null;
 
-  function startElementPicker() {
+  function getElementRoleLabel(el) {
+    if (!el || el.nodeType !== 1) return "ELEMENT";
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    if (tag === "table" || role === "table") return "TABLE";
+    if (tag === "thead" || tag === "tbody" || tag === "tr") return "TABLE ROW";
+    if (tag === "td" || tag === "th") return "CELL";
+    if (tag === "input") {
+      const t = (el.getAttribute("type") || "text").toLowerCase();
+      if (t === "submit" || t === "button") return "BUTTON";
+      return "INPUT";
+    }
+    if (tag === "textarea") return "TEXT AREA";
+    if (tag === "select") return "DROPDOWN";
+    if (tag === "button" || role === "button") return "BUTTON";
+    if (tag === "a") return "LINK";
+    if (/^h[1-6]$/.test(tag)) return "HEADING";
+    if (tag === "img") return "IMAGE";
+    if (el.children.length === 0) return "TEXT";
+    return "BLOCK";
+  }
+
+  function getPickerColorForRole(roleLabel) {
+    switch (roleLabel) {
+      case "BUTTON":
+      case "LINK":
+        return "#2563EB";
+      case "INPUT":
+      case "TEXT AREA":
+      case "DROPDOWN":
+        return "#D97706";
+      case "TABLE":
+      case "TABLE ROW":
+      case "CELL":
+        return "#7C3AED";
+      default:
+        return "#059669";
+    }
+  }
+
+  function getElementPreviewText(el) {
+    if (!el) return "";
+    const tag = el.tagName?.toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      return String(
+        el.value ||
+          el.getAttribute("placeholder") ||
+          el.getAttribute("aria-label") ||
+          el.getAttribute("name") ||
+          "",
+      )
+        .trim()
+        .slice(0, 80);
+    }
+    if (tag === "img") {
+      return String(el.getAttribute("alt") || el.getAttribute("title") || "")
+        .trim()
+        .slice(0, 80);
+    }
+    return String(el.innerText || el.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 90);
+  }
+
+  function getVisualZoneCandidates(nodeType, extractionMode) {
+    let selectors = [];
+    if (nodeType === "click") {
+      selectors = [
+        "button",
+        "a[href]",
+        '[role="button"]',
+        'input[type="submit"]',
+        'input[type="button"]',
+        "summary",
+        "[onclick]",
+      ];
+    } else if (nodeType === "text") {
+      selectors = [
+        'input:not([type="hidden"]):not([type="submit"]):not([type="button"])',
+        "textarea",
+        "select",
+        '[contenteditable="true"]',
+      ];
+    } else if (
+      nodeType === "extract_data" &&
+      String(extractionMode || "").toLowerCase().includes("table")
+    ) {
+      selectors = ["table", '[role="table"]', "tr"];
+    } else {
+      selectors = [
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "table",
+        "button",
+        "a[href]",
+        "input:not([type='hidden'])",
+        "textarea",
+        "select",
+        "td",
+        "th",
+        "p",
+        "li",
+        "[data-testid]",
+        "[id]",
+      ];
+    }
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxArea = vw * vh * 0.68;
+    const seen = new Set();
+    const results = [];
+
+    for (const sel of selectors) {
+      let list = [];
+      try {
+        list = Array.from(document.querySelectorAll(sel));
+      } catch {
+        continue;
+      }
+      for (const el of list) {
+        if (seen.has(el)) continue;
+        if (!el || el.nodeType !== 1) continue;
+        if (el.id && el.id.startsWith("ncap-")) continue;
+        if (!isElementVisible(el)) continue;
+
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 12 || rect.height < 12) continue;
+        if (rect.width * rect.height > maxArea) continue;
+        if (
+          rect.bottom < 0 ||
+          rect.top > vh ||
+          rect.right < 0 ||
+          rect.left > vw
+        ) {
+          continue;
+        }
+
+        // For generic divs/spans matched by [id], ensure they have direct visible text or represent an atomic widget
+        if (sel === "[id]") {
+          const textLen = (el.innerText || "").trim().length;
+          if (textLen === 0 || textLen > 240) continue;
+        }
+
+        seen.add(el);
+        results.push({ el, rect });
+        if (results.length >= 65) return results;
+      }
+    }
+    return results;
+  }
+
+  function snapInteractiveTarget(el, nodeType) {
+    if (!el || el.nodeType !== 1) return el;
+    const tag = el.tagName.toLowerCase();
+    // Snap SVG/path/icon child up to its interactive button/link/label
+    if (
+      tag === "svg" ||
+      tag === "path" ||
+      tag === "circle" ||
+      tag === "rect" ||
+      tag === "polygon" ||
+      tag === "use" ||
+      tag === "i" ||
+      (nodeType === "click" && (tag === "span" || tag === "strong" || tag === "b"))
+    ) {
+      const closestInteractive = el.closest(
+        'button, a[href], [role="button"], label, summary',
+      );
+      if (closestInteractive) return closestInteractive;
+    }
+    return el;
+  }
+
+  function startElementPicker(payload = {}) {
     if (typeof activePickerCleanup === "function") {
       activePickerCleanup(false);
     }
 
+    const nodeType = String(payload?.nodeType || "").toLowerCase();
+    const nodeTitle = String(payload?.nodeTitle || "").trim();
+    const extractionMode = String(payload?.extractionMode || "").trim();
+
     return new Promise((resolve) => {
       const root = document.body || document.documentElement;
+
+      const zonesLayer = document.createElement("div");
+      zonesLayer.id = "ncap-picker-zones";
+      Object.assign(zonesLayer.style, {
+        position: "fixed",
+        inset: "0px",
+        pointerEvents: "none",
+        zIndex: "2147483643",
+      });
+
+      const parentBox = document.createElement("div");
+      parentBox.id = "ncap-picker-parent-box";
+      Object.assign(parentBox.style, {
+        position: "fixed",
+        pointerEvents: "none",
+        border: "1.5px dashed #9333EA",
+        borderRadius: "5px",
+        backgroundColor: "rgba(147, 51, 234, 0.04)",
+        zIndex: "2147483644",
+        display: "none",
+      });
+
       const box = document.createElement("div");
       box.id = "ncap-picker-box";
       Object.assign(box.style, {
         position: "fixed",
         pointerEvents: "none",
         border: "2.5px solid #4F46E5",
-        backgroundColor: "rgba(79, 70, 229, 0.14)",
-        borderRadius: "4px",
+        backgroundColor: "rgba(79, 70, 229, 0.16)",
+        boxShadow: "0 0 0 3px rgba(79, 70, 229, 0.25)",
+        borderRadius: "6px",
         zIndex: "2147483645",
         display: "none",
       });
 
-      const label = document.createElement("div");
-      label.id = "ncap-picker-label";
-      Object.assign(label.style, {
+      const tooltip = document.createElement("div");
+      tooltip.id = "ncap-picker-label";
+      Object.assign(tooltip.style, {
         position: "fixed",
         pointerEvents: "none",
-        backgroundColor: "#312E81",
+        backgroundColor: "#1E1B4B",
         color: "#FFFFFF",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-        fontSize: "11px",
-        fontWeight: "600",
-        padding: "4px 8px",
-        borderRadius: "6px",
-        boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+        fontSize: "12px",
+        padding: "8px 10px",
+        borderRadius: "10px",
+        boxShadow: "0 10px 25px rgba(0, 0, 0, 0.35)",
+        border: "1px solid rgba(255,255,255,0.16)",
         zIndex: "2147483647",
         maxWidth: "360px",
-        whiteSpace: "nowrap",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
         display: "none",
       });
 
@@ -422,32 +628,263 @@ if (
         color: "#FFFFFF",
         fontFamily: "system-ui, -apple-system, sans-serif",
         fontSize: "13px",
-        fontWeight: "600",
-        padding: "10px 16px",
-        borderRadius: "9999px",
-        boxShadow: "0 10px 25px rgba(0,0,0,0.3)",
+        padding: "10px 14px",
+        borderRadius: "16px",
+        boxShadow: "0 12px 30px rgba(0, 0, 0, 0.35)",
+        border: "1px solid rgba(165, 180, 252, 0.35)",
         zIndex: "2147483647",
         display: "flex",
         alignItems: "center",
+        flexWrap: "wrap",
         gap: "10px",
+        maxWidth: "92vw",
       });
-      banner.innerHTML =
-        '<span>NCAP Element Picker: Hover & click any element to capture its selector</span><button id="ncap-picker-cancel" type="button" style="background:#4338CA;color:#fff;border:none;border-radius:9999px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">Cancel (Esc)</button>';
 
+      const modeBadgeText = nodeTitle
+        ? `Picking for ${nodeTitle}${extractionMode ? ` (${extractionMode})` : ""}`
+        : "NCAP Visual Selector";
+
+      banner.innerHTML = `
+        <span style="background:#4338CA;color:#E0E7FF;font-size:11px;font-weight:700;padding:3px 8px;border-radius:9999px;white-space:nowrap;"></span>
+        <span style="font-weight:500;font-size:12.5px;color:#F8FAFC;">Click any highlighted box to capture its selector</span>
+        <button id="ncap-picker-zones-btn" type="button" style="background:#312E81;color:#E0E7FF;border:1px solid #6366F1;border-radius:9999px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">Zones: On</button>
+        <button id="ncap-picker-parent-btn" type="button" style="background:#312E81;color:#E0E7FF;border:1px solid #6366F1;border-radius:9999px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">↑ Parent</button>
+        <button id="ncap-picker-cancel" type="button" style="background:#DC2626;color:#fff;border:none;border-radius:9999px;padding:4px 11px;font-size:11.5px;font-weight:700;cursor:pointer;">Cancel (Esc)</button>
+      `;
+      banner.querySelector("span").textContent = modeBadgeText;
+
+      root.appendChild(zonesLayer);
+      root.appendChild(parentBox);
       root.appendChild(box);
-      root.appendChild(label);
+      root.appendChild(tooltip);
       root.appendChild(banner);
 
-      let hoveredEl = null;
+      let showZones = true;
+      let zonesFrameId = null;
+      let selectedEl = null;
+      let childHistory = [];
       let settled = false;
 
+      const renderZones = () => {
+        zonesLayer.innerHTML = "";
+        if (!showZones) return;
+        const candidates = getVisualZoneCandidates(nodeType, extractionMode);
+        const frag = document.createDocumentFragment();
+        for (const { el, rect } of candidates) {
+          const roleLabel = getElementRoleLabel(el);
+          const color = getPickerColorForRole(roleLabel);
+
+          const outline = document.createElement("div");
+          Object.assign(outline.style, {
+            position: "fixed",
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+            border: `1.5px dashed ${color}`,
+            backgroundColor: `${color}0D`,
+            borderRadius: "4px",
+            boxSizing: "border-box",
+          });
+
+          if (rect.width >= 42 && rect.height >= 18) {
+            const chip = document.createElement("span");
+            chip.textContent = roleLabel;
+            Object.assign(chip.style, {
+              position: "absolute",
+              top: "0px",
+              left: "0px",
+              transform: "translateY(-100%)",
+              backgroundColor: color,
+              color: "#FFFFFF",
+              fontFamily: "system-ui, -apple-system, sans-serif",
+              fontSize: "9px",
+              fontWeight: "700",
+              letterSpacing: "0.03em",
+              padding: "1px 4px",
+              borderRadius: "3px 3px 0 0",
+              lineHeight: "1.2",
+              opacity: "0.88",
+            });
+            outline.appendChild(chip);
+          }
+
+          frag.appendChild(outline);
+        }
+        zonesLayer.appendChild(frag);
+      };
+
+      const scheduleZoneRefresh = () => {
+        if (zonesFrameId) cancelAnimationFrame(zonesFrameId);
+        zonesFrameId = requestAnimationFrame(() => {
+          zonesFrameId = null;
+          renderZones();
+          if (selectedEl) updateActiveHighlight(selectedEl);
+        });
+      };
+
+      const updateActiveHighlight = (target) => {
+        if (!target || target.nodeType !== 1 || !document.contains(target)) {
+          box.style.display = "none";
+          parentBox.style.display = "none";
+          tooltip.style.display = "none";
+          return;
+        }
+
+        const rect = target.getBoundingClientRect();
+        box.style.display = "block";
+        box.style.left = `${rect.left}px`;
+        box.style.top = `${rect.top}px`;
+        box.style.width = `${Math.max(rect.width, 6)}px`;
+        box.style.height = `${Math.max(rect.height, 6)}px`;
+
+        const parent = target.parentElement;
+        if (
+          parent &&
+          parent !== document.body &&
+          parent !== document.documentElement
+        ) {
+          const pRect = parent.getBoundingClientRect();
+          parentBox.style.display = "block";
+          parentBox.style.left = `${pRect.left - 2}px`;
+          parentBox.style.top = `${pRect.top - 2}px`;
+          parentBox.style.width = `${Math.max(pRect.width + 4, 8)}px`;
+          parentBox.style.height = `${Math.max(pRect.height + 4, 8)}px`;
+        } else {
+          parentBox.style.display = "none";
+        }
+
+        const sel = generateCssSelector(target);
+        let matchCount = 1;
+        try {
+          matchCount = document.querySelectorAll(sel).length;
+        } catch {
+          matchCount = 1;
+        }
+        const roleLabel = getElementRoleLabel(target);
+        const roleColor = getPickerColorForRole(roleLabel);
+        const preview = getElementPreviewText(target);
+        const matchColor = matchCount === 1 ? "#10B981" : "#F59E0B";
+        const matchText =
+          matchCount === 1 ? "Unique match (1)" : `Matches ${matchCount} items`;
+
+        tooltip.innerHTML = "";
+        const topRow = document.createElement("div");
+        Object.assign(topRow.style, {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+          marginBottom: "4px",
+        });
+
+        const roleSpan = document.createElement("span");
+        roleSpan.textContent = roleLabel;
+        Object.assign(roleSpan.style, {
+          backgroundColor: roleColor,
+          color: "#FFFFFF",
+          fontSize: "10px",
+          fontWeight: "700",
+          padding: "2px 6px",
+          borderRadius: "4px",
+        });
+
+        const matchSpan = document.createElement("span");
+        matchSpan.textContent = matchText;
+        Object.assign(matchSpan.style, {
+          color: matchColor,
+          fontSize: "10.5px",
+          fontWeight: "700",
+        });
+
+        topRow.appendChild(roleSpan);
+        topRow.appendChild(matchSpan);
+        tooltip.appendChild(topRow);
+
+        if (preview) {
+          const prevDiv = document.createElement("div");
+          prevDiv.textContent = `"${preview}"`;
+          Object.assign(prevDiv.style, {
+            color: "#E2E8F0",
+            fontSize: "11.5px",
+            marginBottom: "4px",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          });
+          tooltip.appendChild(prevDiv);
+        }
+
+        const selDiv = document.createElement("div");
+        selDiv.textContent = sel;
+        Object.assign(selDiv.style, {
+          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+          fontSize: "11px",
+          color: "#A5B4FC",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        });
+        tooltip.appendChild(selDiv);
+
+        const hintDiv = document.createElement("div");
+        hintDiv.textContent = "Click to capture · ↑ / P for parent container";
+        Object.assign(hintDiv.style, {
+          fontSize: "10px",
+          color: "#94A3B8",
+          marginTop: "4px",
+        });
+        tooltip.appendChild(hintDiv);
+
+        tooltip.style.display = "block";
+        const tipHeight = tooltip.offsetHeight || 68;
+        const tipTop =
+          rect.top >= tipHeight + 14
+            ? rect.top - tipHeight - 8
+            : Math.min(window.innerHeight - tipHeight - 8, rect.bottom + 8);
+        const tipLeft = Math.max(
+          8,
+          Math.min(rect.left, window.innerWidth - 370),
+        );
+        tooltip.style.left = `${tipLeft}px`;
+        tooltip.style.top = `${Math.max(58, tipTop)}px`;
+      };
+
+      const expandToParent = () => {
+        if (!selectedEl) return;
+        const nextParent = selectedEl.parentElement;
+        if (
+          nextParent &&
+          nextParent !== document.body &&
+          nextParent !== document.documentElement
+        ) {
+          childHistory.push(selectedEl);
+          selectedEl = nextParent;
+          updateActiveHighlight(selectedEl);
+        }
+      };
+
+      const shrinkToChild = () => {
+        if (childHistory.length === 0) return;
+        selectedEl = childHistory.pop();
+        updateActiveHighlight(selectedEl);
+      };
+
       const cleanup = () => {
+        if (zonesFrameId) cancelAnimationFrame(zonesFrameId);
         document.removeEventListener("mousemove", onMouseMove, true);
-        document.removeEventListener("mousedown", onMouseDown, true);
+        document.removeEventListener("pointerdown", suppressPointer, true);
+        document.removeEventListener("mousedown", suppressPointer, true);
+        document.removeEventListener("mouseup", suppressPointer, true);
         document.removeEventListener("click", onClick, true);
+        document.removeEventListener("submit", suppressPointer, true);
         document.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("scroll", scheduleZoneRefresh, true);
+        window.removeEventListener("resize", scheduleZoneRefresh, true);
+        zonesLayer.remove();
+        parentBox.remove();
         box.remove();
-        label.remove();
+        tooltip.remove();
         banner.remove();
         activePickerCleanup = null;
       };
@@ -476,32 +913,24 @@ if (
         target &&
         (target === banner ||
           banner.contains(target) ||
+          target === zonesLayer ||
+          target === parentBox ||
           target === box ||
-          target === label);
+          target === tooltip);
 
       const onMouseMove = (e) => {
         if (isPickerUi(e.target)) {
-          box.style.display = "none";
-          label.style.display = "none";
-          hoveredEl = null;
           return;
         }
-        hoveredEl = e.target;
-        const rect = e.target.getBoundingClientRect();
-        box.style.display = "block";
-        box.style.left = `${rect.left}px`;
-        box.style.top = `${rect.top}px`;
-        box.style.width = `${Math.max(rect.width, 4)}px`;
-        box.style.height = `${Math.max(rect.height, 4)}px`;
-
-        const sel = generateCssSelector(e.target);
-        label.textContent = `${e.target.tagName.toLowerCase()} · ${sel}`;
-        label.style.display = "block";
-        label.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 370))}px`;
-        label.style.top = `${rect.top >= 36 ? rect.top - 28 : Math.min(window.innerHeight - 32, rect.bottom + 6)}px`;
+        const snapped = snapInteractiveTarget(e.target, nodeType);
+        if (snapped !== selectedEl) {
+          childHistory = [];
+          selectedEl = snapped;
+          updateActiveHighlight(selectedEl);
+        }
       };
 
-      const onMouseDown = (e) => {
+      const suppressPointer = (e) => {
         if (isPickerUi(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
@@ -518,22 +947,56 @@ if (
           });
           return;
         }
+        if (e.target?.id === "ncap-picker-zones-btn") {
+          e.preventDefault();
+          e.stopPropagation();
+          showZones = !showZones;
+          e.target.textContent = showZones ? "Zones: On" : "Zones: Off";
+          renderZones();
+          return;
+        }
+        if (e.target?.id === "ncap-picker-parent-btn") {
+          e.preventDefault();
+          e.stopPropagation();
+          expandToParent();
+          return;
+        }
         if (isPickerUi(e.target)) return;
 
         e.preventDefault();
         e.stopPropagation();
-        const targetEl = hoveredEl || e.target;
+        const targetEl =
+          selectedEl || snapInteractiveTarget(e.target, nodeType);
         const selector = generateCssSelector(targetEl);
-        const textPreview = (targetEl.innerText || targetEl.textContent || "")
-          .trim()
-          .slice(0, 120);
-        finish({
-          ok: true,
-          selector,
-          tagName: targetEl.tagName,
-          textPreview,
-          pageUrl: window.location.href,
-        });
+        const elementRole = getElementRoleLabel(targetEl);
+        const textPreview = getElementPreviewText(targetEl);
+        let matchCount = 1;
+        try {
+          matchCount = document.querySelectorAll(selector).length;
+        } catch {
+          matchCount = 1;
+        }
+
+        const capturedRect = targetEl.getBoundingClientRect();
+        cleanup();
+        showHighlightBox(
+          capturedRect,
+          "#059669",
+          `✓ Captured ${elementRole}: ${selector}`,
+        );
+        settled = true;
+        setTimeout(() => {
+          resolve({
+            ok: true,
+            selector,
+            tagName: targetEl.tagName,
+            elementRole,
+            matchCount,
+            textPreview,
+            pageUrl: window.location.href,
+            pageTitle: document.title || "",
+          });
+        }, 260);
       };
 
       const onKeyDown = (e) => {
@@ -545,13 +1008,32 @@ if (
             cancelled: true,
             error: "Element selection cancelled.",
           });
+          return;
+        }
+        if (e.key === "ArrowUp" || e.key === "p" || e.key === "P") {
+          e.preventDefault();
+          e.stopPropagation();
+          expandToParent();
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "c" || e.key === "C") {
+          e.preventDefault();
+          e.stopPropagation();
+          shrinkToChild();
         }
       };
 
       document.addEventListener("mousemove", onMouseMove, true);
-      document.addEventListener("mousedown", onMouseDown, true);
+      document.addEventListener("pointerdown", suppressPointer, true);
+      document.addEventListener("mousedown", suppressPointer, true);
+      document.addEventListener("mouseup", suppressPointer, true);
       document.addEventListener("click", onClick, true);
+      document.addEventListener("submit", suppressPointer, true);
       document.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("scroll", scheduleZoneRefresh, true);
+      window.addEventListener("resize", scheduleZoneRefresh, true);
+
+      renderZones();
     });
   }
 
@@ -566,7 +1048,7 @@ if (
     }
 
     if (action === "PICK_ELEMENT") {
-      return await startElementPicker();
+      return await startElementPicker(message?.payload || {});
     }
 
     if (!selector) {

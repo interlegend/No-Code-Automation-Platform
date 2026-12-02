@@ -187,9 +187,11 @@ function Create_Automation() {
           </ReactFlowProvider>
         </div>
         <Config
+          key={selectedNode?.id || "none"}
           selectedNode={selectedNode}
           setSelectedNode={setSelectedNode}
           setNodes={setNodes}
+          nodes={nodes}
         />
       </div>
     </div>
