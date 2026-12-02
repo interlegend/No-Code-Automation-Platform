@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { apiFetch, setOnUnauthorizedHandler } from "../utils/apiClient.js";
+import { clearExtensionScheduler } from "../utils/extensionBridge.js";
 
 const AuthContext = createContext(null);
 
@@ -97,10 +98,13 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     try {
-      await apiFetch("/api/auth/logout", {
-        method: "POST",
-        skipUnauthorizedHook: true,
-      });
+      await Promise.allSettled([
+        apiFetch("/api/auth/logout", {
+          method: "POST",
+          skipUnauthorizedHook: true,
+        }),
+        clearExtensionScheduler(),
+      ]);
     } finally {
       setUser(null);
     }

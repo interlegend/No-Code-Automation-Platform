@@ -5,6 +5,10 @@ import Searchbar from "../components/Searchbar.jsx";
 import Execution_results from "../components/Execution_results.jsx";
 import ErrorBoundary from "../components/ErrorBoundary.jsx";
 import { apiFetch } from "../utils/apiClient.js";
+import {
+  startExtensionRelay,
+  syncExtensionScheduler,
+} from "../utils/extensionBridge.js";
 
 function formatStoragePreview(value) {
   if (value === null) return "null";
@@ -40,6 +44,13 @@ function My_Automations({ search, setsearch }) {
   const [storageItems, setStorageItems] = useState([]);
   const [storageLoading, setStorageLoading] = useState(false);
   const [storageError, setStorageError] = useState("");
+
+  // Schedules state
+  const [schedules, setSchedules] = useState([]);
+  const [schedulesLoading, setSchedulesLoading] = useState(false);
+  const [schedulesError, setSchedulesError] = useState("");
+  const [scheduleNotice, setScheduleNotice] = useState("");
+  const [busyScheduleId, setBusyScheduleId] = useState(null);
 
   const navigate = useNavigate();
 
@@ -94,6 +105,23 @@ function My_Automations({ search, setsearch }) {
     }
   };
 
+  const fetchSchedules = async () => {
+    setSchedulesLoading(true);
+    setSchedulesError("");
+    try {
+      const response = await apiFetch("/api/schedules");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to load schedules");
+      }
+      setSchedules(data.schedules || []);
+    } catch (err) {
+      setSchedulesError(err.message || "Failed to load schedules");
+    } finally {
+      setSchedulesLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchWorkflows();
   }, []);
@@ -103,6 +131,8 @@ function My_Automations({ search, setsearch }) {
       fetchRuns();
     } else if (activeTab === "storage") {
       fetchStorage();
+    } else if (activeTab === "schedules") {
+      fetchSchedules();
     }
   }, [activeTab]);
 
@@ -179,6 +209,156 @@ function My_Automations({ search, setsearch }) {
     }
   };
 
+  const handleSyncExtension = async () => {
+    setSchedulesError("");
+    setScheduleNotice("");
+    const sync = await syncExtensionScheduler().catch((err) => ({
+      extensionDetected: false,
+      synced: false,
+      error: err?.message,
+    }));
+    if (sync.extensionDetected && sync.synced) {
+      setScheduleNotice(
+        `Synced ${sync.alarmCount} active background alarm${sync.alarmCount === 1 ? "" : "s"} to Chrome Extension.`,
+      );
+    } else if (sync.extensionDetected && sync.error) {
+      setSchedulesError(sync.error);
+    } else {
+      setSchedulesError(
+        "Chrome Extension bridge not detected on this tab. Load/reload the unpacked extension in chrome://extensions and refresh.",
+      );
+    }
+  };
+
+  const handleToggleSchedule = async (item) => {
+    setSchedulesError("");
+    setScheduleNotice("");
+    setBusyScheduleId(item.workflow_id);
+    try {
+      const response = await apiFetch(`/api/schedules/${item.workflow_id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          enabled: !item.enabled,
+          scheduleType: item.schedule_type,
+          intervalMinutes: item.interval_minutes,
+          timeOfDay: item.time_of_day,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Could not update schedule");
+      }
+      setSchedules((prev) =>
+        prev.map((s) =>
+          s.workflow_id === item.workflow_id ? data.schedule : s,
+        ),
+      );
+      await syncExtensionScheduler().catch(() => {});
+      setScheduleNotice(
+        data.schedule.enabled
+          ? `Enabled schedule for "${item.workflow_name}".`
+          : `Paused schedule for "${item.workflow_name}".`,
+      );
+    } catch (err) {
+      setSchedulesError(err.message || "Could not update schedule");
+    } finally {
+      setBusyScheduleId(null);
+    }
+  };
+
+  const handleResumeSchedule = async (item) => {
+    setSchedulesError("");
+    setScheduleNotice("");
+    setBusyScheduleId(item.workflow_id);
+    try {
+      const response = await apiFetch(
+        `/api/schedules/${item.workflow_id}/resume`,
+        { method: "POST" },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Could not resume schedule");
+      }
+      setSchedules((prev) =>
+        prev.map((s) =>
+          s.workflow_id === item.workflow_id ? data.schedule : s,
+        ),
+      );
+      await syncExtensionScheduler().catch(() => {});
+      setScheduleNotice(`Resumed schedule for "${item.workflow_name}".`);
+    } catch (err) {
+      setSchedulesError(err.message || "Could not resume schedule");
+    } finally {
+      setBusyScheduleId(null);
+    }
+  };
+
+  const handleRunScheduleNow = async (item) => {
+    setSchedulesError("");
+    setScheduleNotice("");
+    setBusyScheduleId(item.workflow_id);
+    const relay = await startExtensionRelay();
+    try {
+      const response = await apiFetch(
+        `/api/schedules/${item.workflow_id}/run`,
+        {
+          method: "POST",
+          body: JSON.stringify({ force: true }),
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (data.schedule) {
+        setSchedules((prev) =>
+          prev.map((s) =>
+            s.workflow_id === item.workflow_id ? data.schedule : s,
+          ),
+        );
+      }
+      if (!response.ok) {
+        if (data.status === "paused") {
+          await syncExtensionScheduler().catch(() => {});
+        }
+        throw new Error(data.message || "Scheduled workflow run failed");
+      }
+      if (data.status === "skipped_overlap") {
+        setScheduleNotice(data.message || "Overlap skipped.");
+      } else {
+        setScheduleNotice(
+          `Ran "${item.workflow_name}" successfully (${data.result?.executionOrder?.length || 0} nodes).`,
+        );
+      }
+    } catch (err) {
+      setSchedulesError(err.message || "Scheduled workflow run failed");
+    } finally {
+      relay.stop();
+      setBusyScheduleId(null);
+    }
+  };
+
+  const handleDeleteSchedule = async (item) => {
+    setSchedulesError("");
+    setScheduleNotice("");
+    setBusyScheduleId(item.workflow_id);
+    try {
+      const response = await apiFetch(`/api/schedules/${item.workflow_id}`, {
+        method: "DELETE",
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || "Could not delete schedule");
+      }
+      setSchedules((prev) =>
+        prev.filter((s) => s.workflow_id !== item.workflow_id),
+      );
+      await syncExtensionScheduler().catch(() => {});
+      setScheduleNotice(`Removed schedule for "${item.workflow_name}".`);
+    } catch (err) {
+      setSchedulesError(err.message || "Could not delete schedule");
+    } finally {
+      setBusyScheduleId(null);
+    }
+  };
+
   const query = (search || "").toLowerCase();
   const filteredWorkflows = workflows.filter((wf) =>
     wf.name.toLowerCase().includes(query),
@@ -187,6 +367,7 @@ function My_Automations({ search, setsearch }) {
     (r) =>
       (r.workflow_name || "").toLowerCase().includes(query) ||
       (r.status || "").toLowerCase().includes(query) ||
+      (r.trigger_type || "").toLowerCase().includes(query) ||
       (r.error_message || "").toLowerCase().includes(query),
   );
   const filteredStorage = storageItems.filter(
@@ -194,13 +375,22 @@ function My_Automations({ search, setsearch }) {
       (item.key || "").toLowerCase().includes(query) ||
       formatStoragePreview(item.value).toLowerCase().includes(query),
   );
+  const filteredSchedules = schedules.filter(
+    (item) =>
+      (item.workflow_name || "").toLowerCase().includes(query) ||
+      (item.schedule_type || "").toLowerCase().includes(query) ||
+      (item.last_status || "").toLowerCase().includes(query) ||
+      (item.paused_reason || "").toLowerCase().includes(query),
+  );
 
   const searchPlaceholder =
     activeTab === "workflows"
       ? "Search your saved workflows..."
-      : activeTab === "history"
-        ? "Search execution history..."
-        : "Search saved storage keys or values...";
+      : activeTab === "schedules"
+        ? "Search scheduled workflows..."
+        : activeTab === "history"
+          ? "Search execution history..."
+          : "Search saved storage keys or values...";
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col">
@@ -237,6 +427,17 @@ function My_Automations({ search, setsearch }) {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab("schedules")}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition ${
+                activeTab === "schedules"
+                  ? "bg-indigo-600 text-white"
+                  : "text-gray-600 hover:bg-gray-100"
+              }`}
+            >
+              Schedules
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab("history")}
               className={`px-4 py-2 rounded-lg text-sm font-semibold cursor-pointer transition ${
                 activeTab === "history"
@@ -260,13 +461,30 @@ function My_Automations({ search, setsearch }) {
           </div>
 
           {activeTab !== "workflows" && (
-            <button
-              type="button"
-              onClick={activeTab === "history" ? fetchRuns : fetchStorage}
-              className="px-3 py-2 rounded-xl bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm font-semibold cursor-pointer transition"
-            >
-              Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              {activeTab === "schedules" && (
+                <button
+                  type="button"
+                  onClick={handleSyncExtension}
+                  className="px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-sm font-semibold cursor-pointer transition"
+                >
+                  Sync Chrome Extension
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={
+                  activeTab === "history"
+                    ? fetchRuns
+                    : activeTab === "schedules"
+                      ? fetchSchedules
+                      : fetchStorage
+                }
+                className="px-3 py-2 rounded-xl bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm font-semibold cursor-pointer transition"
+              >
+                Refresh
+              </button>
+            </div>
           )}
         </div>
 
@@ -404,6 +622,11 @@ function My_Automations({ search, setsearch }) {
                           >
                             {r.status}
                           </span>
+                          {r.trigger_type === "schedule" && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              Scheduled
+                            </span>
+                          )}
                           <span className="font-bold text-gray-900">
                             {r.workflow_name}
                           </span>
@@ -509,6 +732,167 @@ function My_Automations({ search, setsearch }) {
                       </button>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {/* TAB 4: SCHEDULES */}
+        {activeTab === "schedules" && (
+          <>
+            {schedulesError && (
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 font-medium"
+              >
+                {schedulesError}
+              </div>
+            )}
+
+            {scheduleNotice && (
+              <div
+                role="status"
+                className="p-4 rounded-xl bg-green-50 border border-green-200 text-green-800 font-medium"
+              >
+                {scheduleNotice}
+              </div>
+            )}
+
+            {schedulesLoading ? (
+              <div className="p-8 bg-white rounded-2xl border border-gray-200 text-gray-600">
+                Loading scheduled automations...
+              </div>
+            ) : filteredSchedules.length === 0 ? (
+              <div className="p-10 bg-white rounded-2xl border border-gray-200 flex flex-col items-start gap-3">
+                <h2 className="text-xl font-bold text-gray-800">
+                  {schedules.length === 0
+                    ? "No background schedules configured yet"
+                    : "No schedules match your search"}
+                </h2>
+                <p className="text-gray-600">
+                  Open any saved workflow in the editor and click{" "}
+                  <span className="font-semibold">Schedule</span> to configure
+                  local Chrome background alarms.
+                </p>
+              </div>
+            ) : (
+              <div className="bg-white border border-gray-200 rounded-2xl overflow-hidden shadow-sm">
+                <div className="divide-y divide-gray-200">
+                  {filteredSchedules.map((s) => {
+                    const isBusy = busyScheduleId === s.workflow_id;
+                    const freqText =
+                      s.schedule_type === "interval"
+                        ? `Every ${s.interval_minutes} min`
+                        : `${s.schedule_type} at ${s.time_of_day}`;
+                    return (
+                      <div
+                        key={s.id}
+                        className="p-4 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50 transition"
+                      >
+                        <div className="flex flex-col gap-1 min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {s.paused_reason ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-amber-100 text-amber-800">
+                                Paused ({s.paused_reason})
+                              </span>
+                            ) : s.enabled ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-green-100 text-green-700">
+                                Active
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-gray-100 text-gray-600">
+                                Disabled
+                              </span>
+                            )}
+
+                            {s.last_status && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                                  s.last_status === "success"
+                                    ? "bg-green-50 text-green-700 border border-green-200"
+                                    : s.last_status === "skipped_overlap"
+                                      ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                      : "bg-red-50 text-red-700 border border-red-200"
+                                }`}
+                              >
+                                Last: {s.last_status}
+                              </span>
+                            )}
+
+                            <span className="font-bold text-gray-900">
+                              {s.workflow_name || "Untitled Workflow"}
+                            </span>
+                            <span className="text-xs text-indigo-700 font-semibold bg-indigo-50 px-2 py-0.5 rounded-md">
+                              {freqText}
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-gray-500">
+                            Last run: {s.last_run_at || "Never"} · Next run:{" "}
+                            {s.next_run_at || "Disabled / Paused"}
+                          </div>
+
+                          {s.last_error && (
+                            <div className="text-xs text-red-600 mt-0.5 break-words">
+                              {s.last_error}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {s.paused_reason ? (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleResumeSchedule(s)}
+                              className="py-1.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              Resume
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleToggleSchedule(s)}
+                              className="py-1.5 px-3 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 text-xs font-semibold cursor-pointer"
+                            >
+                              {s.enabled ? "Pause" : "Enable"}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRunScheduleNow(s)}
+                            className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {isBusy ? "Working..." : "Run Now"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(
+                                `/create-automation?workflowId=${s.workflow_id}`,
+                              )
+                            }
+                            className="py-1.5 px-3 rounded-xl border border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs font-semibold cursor-pointer"
+                          >
+                            Open Editor
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteSchedule(s)}
+                            className="py-1.5 px-3 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

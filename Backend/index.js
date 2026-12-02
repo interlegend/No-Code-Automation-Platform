@@ -49,6 +49,14 @@ import {
   sendTelegramMessage,
   detectTelegramChatId,
 } from "./notifications/telegram.js";
+import {
+  getScheduleByWorkflow,
+  getUserSchedules,
+  upsertSchedule,
+  recordScheduleRunResult,
+  resumeSchedule,
+  deleteSchedule,
+} from "./database/schedules.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
 import {
   SESSION_COOKIE_NAME,
@@ -73,6 +81,7 @@ function createApp(options = {}) {
     typeof options.sessionTtlMs === "number" && options.sessionTtlMs > 0
       ? options.sessionTtlMs
       : DEFAULT_SESSION_TTL_MS;
+  const activeWorkflowLocks = new Set();
 
   const app = express();
   app.set("trust proxy", true);
@@ -205,6 +214,28 @@ function createApp(options = {}) {
       user: req.user,
     });
   });
+
+  app.post(
+    "/api/auth/extension-token",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const extensionTtlMs = Math.max(sessionTtlMs, 30 * 24 * 60 * 60 * 1000);
+        const session = createSession(req.user.id, extensionTtlMs);
+        return res.status(200).json({
+          status: "ok",
+          token: session.token,
+          expiresAt: session.expiresAt,
+        });
+      } catch (err) {
+        return res.status(500).json({
+          status: "error",
+          message: err.message || "Could not create extension token",
+        });
+      }
+    },
+  );
 
   // PROTECTED AUTOMATION EXECUTION ROUTES
   app.post(
@@ -701,6 +732,303 @@ function createApp(options = {}) {
           status: "error",
           message: err.message || "Could not detect Telegram Chat ID",
         });
+      }
+    },
+  );
+
+  // PROTECTED USER-SCOPED SCHEDULE ROUTES (BACKGROUND ALARMS & OVERLAP LOCKS)
+  app.get("/api/schedules", requireAuth, (req, res) => {
+    try {
+      const schedules = getUserSchedules(req.user.id);
+      res.status(200).json({
+        status: "ok",
+        schedules,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.get("/api/schedules/:workflowId", requireAuth, (req, res) => {
+    try {
+      const workflow = getWorkflow(req.params.workflowId, req.user.id);
+      if (!workflow) {
+        return res.status(404).json({
+          status: "error",
+          message: "Workflow not found",
+        });
+      }
+      const schedule = getScheduleByWorkflow(workflow.id, req.user.id);
+      res.status(200).json({
+        status: "ok",
+        schedule,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.put(
+    "/api/schedules/:workflowId",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const workflow = getWorkflow(req.params.workflowId, req.user.id);
+        if (!workflow) {
+          return res.status(404).json({
+            status: "error",
+            message: "Workflow not found",
+          });
+        }
+
+        const {
+          enabled = true,
+          scheduleType = "interval",
+          intervalMinutes = 5,
+          timeOfDay = "09:00",
+        } = req.body || {};
+
+        const schedule = upsertSchedule({
+          userId: req.user.id,
+          workflowId: workflow.id,
+          enabled: Boolean(enabled),
+          scheduleType,
+          intervalMinutes,
+          timeOfDay,
+        });
+
+        res.status(200).json({
+          status: "ok",
+          message: "Schedule saved",
+          schedule,
+        });
+      } catch (err) {
+        res.status(400).json({
+          status: "error",
+          message: err.message || "Could not save schedule",
+        });
+      }
+    },
+  );
+
+  app.post(
+    "/api/schedules/:workflowId/resume",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const workflow = getWorkflow(req.params.workflowId, req.user.id);
+        if (!workflow) {
+          return res.status(404).json({
+            status: "error",
+            message: "Workflow not found",
+          });
+        }
+        const schedule = resumeSchedule(workflow.id, req.user.id);
+        if (!schedule) {
+          return res.status(404).json({
+            status: "error",
+            message: "Schedule not found",
+          });
+        }
+        res.status(200).json({
+          status: "ok",
+          message: "Schedule resumed",
+          schedule,
+        });
+      } catch (err) {
+        res.status(500).json({
+          status: "error",
+          message: err.message,
+        });
+      }
+    },
+  );
+
+  app.delete(
+    "/api/schedules/:workflowId",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const result = deleteSchedule(req.params.workflowId, req.user.id);
+        if (result.changes === 0) {
+          return res.status(404).json({
+            status: "error",
+            message: "Schedule not found",
+          });
+        }
+        res.status(200).json({
+          status: "ok",
+          message: "Schedule deleted",
+        });
+      } catch (err) {
+        res.status(500).json({
+          status: "error",
+          message: err.message,
+        });
+      }
+    },
+  );
+
+  app.post(
+    "/api/schedules/:workflowId/run",
+    requireAuth,
+    requireSameOrigin,
+    async (req, res) => {
+      const workflow = getWorkflow(req.params.workflowId, req.user.id);
+      if (!workflow) {
+        return res.status(404).json({
+          status: "error",
+          message: "Workflow not found",
+        });
+      }
+
+      const forceRun = Boolean(req.body?.force);
+      const schedule = getScheduleByWorkflow(workflow.id, req.user.id);
+
+      if (!forceRun && schedule && schedule.paused_reason) {
+        return res.status(200).json({
+          status: "paused",
+          pausedReason: schedule.paused_reason,
+          message: `Schedule paused (${schedule.paused_reason}). Resume it in NCAP first.`,
+          schedule,
+        });
+      }
+
+      if (!forceRun && schedule && !schedule.enabled) {
+        return res.status(200).json({
+          status: "skipped_disabled",
+          message: "Schedule is currently disabled.",
+          schedule,
+        });
+      }
+
+      if (activeWorkflowLocks.has(workflow.id)) {
+        const updatedSchedule = recordScheduleRunResult(workflow.id, req.user.id, {
+          status: "skipped_overlap",
+          errorMessage: "Previous run still in progress",
+        });
+        return res.status(200).json({
+          status: "skipped_overlap",
+          message: "Previous run is still active; overlapping trigger skipped.",
+          schedule: updatedSchedule,
+        });
+      }
+
+      activeWorkflowLocks.add(workflow.id);
+      const startedMs = Date.now();
+      const startedAt = new Date(startedMs).toISOString();
+      const runId = randomUUID();
+
+      try {
+        const result = await executionEngine(workflow.nodes, workflow.edges, {
+          userId: req.user.id,
+          sendTelegram: options.sendTelegram,
+        });
+        const finishedMs = Date.now();
+
+        try {
+          createExecutionRun({
+            id: runId,
+            userId: req.user.id,
+            workflowId: workflow.id,
+            workflowName: workflow.name,
+            triggerType: "schedule",
+            status: "success",
+            executionOrder: result.executionOrder,
+            variables: result.variables,
+            nodeOutputs: result.nodeOutputs,
+            durationMs: finishedMs - startedMs,
+            startedAt,
+            finishedAt: new Date(finishedMs).toISOString(),
+          });
+        } catch (logErr) {
+          console.warn("Could not record scheduled run:", logErr);
+        }
+
+        const updatedSchedule = recordScheduleRunResult(workflow.id, req.user.id, {
+          status: "success",
+        });
+
+        return res.status(200).json({
+          status: "ok",
+          message: "Scheduled workflow executed successfully",
+          runId,
+          result,
+          schedule: updatedSchedule,
+        });
+      } catch (err) {
+        const finishedMs = Date.now();
+        const errMsg = err?.message || "Scheduled workflow failed";
+        const isSessionExpired = errMsg.includes("SESSION_EXPIRED");
+
+        try {
+          createExecutionRun({
+            id: runId,
+            userId: req.user.id,
+            workflowId: workflow.id,
+            workflowName: workflow.name,
+            triggerType: "schedule",
+            status: "error",
+            errorMessage: errMsg,
+            executionOrder: [],
+            variables: {},
+            nodeOutputs: {},
+            durationMs: finishedMs - startedMs,
+            startedAt,
+            finishedAt: new Date(finishedMs).toISOString(),
+          });
+        } catch (logErr) {
+          console.warn("Could not record failed scheduled run:", logErr);
+        }
+
+        const updatedSchedule = recordScheduleRunResult(workflow.id, req.user.id, {
+          status: isSessionExpired ? "paused" : "error",
+          errorMessage: errMsg,
+          pausedReason: isSessionExpired ? "SESSION_EXPIRED" : null,
+          autoDisable: isSessionExpired,
+        });
+
+        if (isSessionExpired) {
+          try {
+            const savedSettings = getUserNotificationSettings(req.user.id);
+            const botToken =
+              savedSettings.telegramBotToken ||
+              (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+            const chatId =
+              savedSettings.telegramChatId ||
+              (process.env.TELEGRAM_CHAT_ID || "").trim();
+            if (botToken && chatId) {
+              const sender = options.sendTelegram || sendTelegramMessage;
+              await sender({
+                botToken,
+                chatId,
+                text: `⏸ NCAP Schedule Paused (${workflow.name}): Target portal session expired. Sign in manually in Chrome, then click Resume in NCAP.`,
+                parseMode: "Plain Text",
+              });
+            }
+          } catch (notifyErr) {
+            console.warn("Could not send session-expiry alert:", notifyErr?.message);
+          }
+        }
+
+        return res.status(isSessionExpired ? 409 : 400).json({
+          status: isSessionExpired ? "paused" : "error",
+          pausedReason: isSessionExpired ? "SESSION_EXPIRED" : null,
+          message: errMsg,
+          runId,
+          schedule: updatedSchedule,
+        });
+      } finally {
+        activeWorkflowLocks.delete(workflow.id);
       }
     },
   );

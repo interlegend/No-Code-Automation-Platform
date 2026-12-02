@@ -12,6 +12,44 @@ window.addEventListener("message", (event) => {
     return;
   }
 
+  if (event.data.type === "SYNC_EXTENSION_CONFIG") {
+    chrome.runtime.sendMessage(
+      {
+        type: "SYNC_EXTENSION_CONFIG",
+        config: event.data.config || {},
+      },
+      (res) => {
+        window.postMessage(
+          {
+            source: "NCAP_EXTENSION",
+            type: "EXTENSION_CONFIG_SYNCED",
+            requestId: event.data.requestId,
+            ok: Boolean(!chrome.runtime.lastError && res?.ok),
+            alarmCount: res?.alarmCount || 0,
+            error: chrome.runtime.lastError?.message || res?.error || null,
+          },
+          window.location.origin,
+        );
+      },
+    );
+    return;
+  }
+
+  if (event.data.type === "CLEAR_EXTENSION_CONFIG") {
+    chrome.runtime.sendMessage({ type: "CLEAR_EXTENSION_CONFIG" }, () => {
+      window.postMessage(
+        {
+          source: "NCAP_EXTENSION",
+          type: "EXTENSION_CONFIG_CLEARED",
+          requestId: event.data.requestId,
+          ok: !chrome.runtime.lastError,
+        },
+        window.location.origin,
+      );
+    });
+    return;
+  }
+
   if (event.data.type === "EXECUTE_BROWSER_COMMAND") {
     const command = event.data.command;
 

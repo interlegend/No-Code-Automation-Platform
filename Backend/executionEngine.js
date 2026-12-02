@@ -1,4 +1,4 @@
-import validateGraph from "./workflowValidator.js";
+import validateGraph, { TRIGGER_TYPES } from "./workflowValidator.js";
 import { executeBrowserCommand } from "./browserBridge.js";
 import { setStorageValue, getStorageValue } from "./database/kvStorage.js";
 import { getUserNotificationSettings } from "./database/userSettings.js";
@@ -66,6 +66,24 @@ function resolveConditionValue(val, context) {
 function updateActiveTab(context, res) {
   if (res?.result?.tabId != null) {
     context.browser.activeTabId = res.result.tabId;
+  }
+}
+
+function assertNotSessionExpired(res) {
+  const result = res?.result;
+  if (!result || typeof result !== "object") return;
+  const url = String(result.url || result.pageUrl || "").toLowerCase();
+  const title = String(result.pageTitle || result.title || "").toLowerCase();
+  const hasPasswordInput = Boolean(result.hasPasswordInput);
+  const looksLikeAuthUrl =
+    /(\/login|\/signin|\/sign-in|\/auth\/|\/sso|\/oauth|session.?expired)/i.test(
+      url,
+    ) || /(sign in|log in|login|session expired|authenticate)/i.test(title);
+
+  if (hasPasswordInput && looksLikeAuthUrl) {
+    throw new Error(
+      "SESSION_EXPIRED: Target portal redirected to a login page. Sign in manually in Chrome, then resume your schedule.",
+    );
   }
 }
 
@@ -192,6 +210,7 @@ async function executionEngine(nodes, edges, options = {}) {
       tabId: context.browser.activeTabId,
     });
     updateActiveTab(context, res);
+    assertNotSessionExpired(res);
     context.nodeOutputs.set(current.id, res.result);
     return res;
   };
@@ -208,6 +227,7 @@ async function executionEngine(nodes, edges, options = {}) {
       tabId: context.browser.activeTabId,
     });
     updateActiveTab(context, res);
+    assertNotSessionExpired(res);
     const extractedText = res?.result?.text ?? "";
     if (varName) {
       context.variables.set(varName, extractedText);
@@ -241,6 +261,7 @@ async function executionEngine(nodes, edges, options = {}) {
     });
 
     updateActiveTab(context, res);
+    assertNotSessionExpired(res);
 
     let extractedValue;
     if (mode === "Table (Structured Rows)") {
@@ -1048,7 +1069,7 @@ async function executionEngine(nodes, edges, options = {}) {
     return executionOrder;
   };
 
-  const start = nodes.find((node) => node.type === "start");
+  const start = nodes.find((node) => TRIGGER_TYPES.has(node.type));
   executionOrder = await executePath(start, executionOrder);
 
   return {

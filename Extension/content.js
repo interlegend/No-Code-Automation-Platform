@@ -181,6 +181,25 @@ if (
     return rect.width > 0 && rect.height > 0;
   }
 
+  function getAuthPageMetadata() {
+    const url = String(window.location.href || "");
+    const title = String(document.title || "");
+    const hasPasswordInput = Boolean(
+      document.querySelector('input[type="password"]'),
+    );
+    const looksLikeLogin =
+      hasPasswordInput &&
+      /(\/login|\/signin|\/sign-in|\/auth|\/sso|\/oauth|sign in|log in|login|session expired)/i.test(
+        `${url} ${title}`,
+      );
+    return {
+      pageUrl: url,
+      pageTitle: title,
+      hasPasswordInput,
+      looksLikeLogin,
+    };
+  }
+
   function safeQuerySelectorAll(selector) {
     try {
       return Array.from(document.querySelectorAll(selector));
@@ -283,6 +302,13 @@ if (
     if (action === "FIND_ELEMENT") {
       const matches = await waitForElements(selector, 2500);
       if (matches.length === 0) {
+        const meta = getAuthPageMetadata();
+        if (meta.looksLikeLogin) {
+          return {
+            ok: false,
+            error: `SESSION_EXPIRED: Portal redirected to a login page (${meta.pageUrl}). Sign in manually in Chrome, then resume your schedule.`,
+          };
+        }
         return {
           ok: false,
           error: `Element not found for selector "${selector}" on ${window.location.href}`,
@@ -320,6 +346,13 @@ if (
 
     const element = await waitForElement(selector, 3500);
     if (!element) {
+      const meta = getAuthPageMetadata();
+      if (meta.looksLikeLogin) {
+        return {
+          ok: false,
+          error: `SESSION_EXPIRED: Portal redirected to a login page (${meta.pageUrl}). Sign in manually in Chrome, then resume your schedule.`,
+        };
+      }
       return {
         ok: false,
         error: `Element not found for selector "${selector}" on ${window.location.href}`,
@@ -401,11 +434,13 @@ if (
         `Read: "${extracted.slice(0, 28)}${extracted.length > 28 ? "..." : ""}"`,
       );
       await sleep(320);
+      const authMeta = getAuthPageMetadata();
       return {
         ok: true,
         selector,
         tagName: element.tagName,
         text: extracted,
+        ...authMeta,
       };
     }
 
@@ -503,12 +538,20 @@ if (
           table: tableData,
           rowCount: tableData.length,
           headers,
+          ...getAuthPageMetadata(),
         };
       }
 
       if (mode === "List (All Matches)") {
         const matches = await waitForElements(selector, 3500);
         if (matches.length === 0) {
+          const meta = getAuthPageMetadata();
+          if (meta.looksLikeLogin) {
+            return {
+              ok: false,
+              error: `SESSION_EXPIRED: Portal redirected to a login page (${meta.pageUrl}). Sign in manually in Chrome, then resume your schedule.`,
+            };
+          }
           return {
             ok: false,
             error: `No elements found for list selector "${selector}" on ${window.location.href}`,
@@ -537,6 +580,7 @@ if (
           selector,
           list,
           count: list.length,
+          ...getAuthPageMetadata(),
         };
       }
 
@@ -575,12 +619,20 @@ if (
           selector,
           attributeName,
           value: valStr,
+          ...getAuthPageMetadata(),
         };
       }
 
       // Default: Single Text
       const element = await waitForElement(selector, 3500);
       if (!element) {
+        const meta = getAuthPageMetadata();
+        if (meta.looksLikeLogin) {
+          return {
+            ok: false,
+            error: `SESSION_EXPIRED: Portal redirected to a login page (${meta.pageUrl}). Sign in manually in Chrome, then resume your schedule.`,
+          };
+        }
         return {
           ok: false,
           error: `Element not found for selector "${selector}" on ${window.location.href}`,
@@ -604,6 +656,7 @@ if (
         mode: "Single Text",
         selector,
         text,
+        ...getAuthPageMetadata(),
       };
     }
 

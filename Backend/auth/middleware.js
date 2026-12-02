@@ -33,6 +33,9 @@ function isAllowedOrigin(origin) {
     ) {
       return true;
     }
+    if (parsed.protocol === "chrome-extension:") {
+      return true;
+    }
     if (
       parsed.protocol === "https:" &&
       (parsed.hostname.endsWith(".run.app") ||
@@ -99,6 +102,11 @@ function isLoopbackHost(host = "") {
 function requireSameOrigin(req, res, next) {
   const method = req.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return next();
+  }
+
+  // Bearer-authenticated requests (e.g. Chrome Extension worker) do not rely on ambient cookies
+  if (req.authMethod === "bearer") {
     return next();
   }
 
@@ -177,9 +185,18 @@ function requireSameOrigin(req, res, next) {
   return next();
 }
 
+function extractBearerToken(req) {
+  const authHeader = String(req.headers.authorization || "");
+  if (!authHeader.toLowerCase().startsWith("bearer ")) return "";
+  return authHeader.slice(7).trim();
+}
+
 function requireAuth(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE_NAME];
+  const bearerToken = extractBearerToken(req);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  const token = bearerToken || cookieToken;
+  const authMethod = bearerToken ? "bearer" : "cookie";
 
   if (!token) {
     return res.status(401).json({
@@ -190,7 +207,9 @@ function requireAuth(req, res, next) {
 
   const session = getSessionByToken(token);
   if (!session) {
-    clearSessionCookie(req, res);
+    if (authMethod === "cookie") {
+      clearSessionCookie(req, res);
+    }
     return res.status(401).json({
       status: "error",
       message: "Session expired or invalid",
@@ -200,6 +219,7 @@ function requireAuth(req, res, next) {
   req.user = session.user;
   req.sessionId = session.sessionId;
   req.sessionToken = token;
+  req.authMethod = authMethod;
   return next();
 }
 

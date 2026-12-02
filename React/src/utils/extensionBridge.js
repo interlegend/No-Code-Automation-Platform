@@ -1,3 +1,5 @@
+import { apiFetch } from "./apiClient.js";
+
 export function pingExtensionBridge(timeoutMs = 400) {
   return new Promise((resolve) => {
     let settled = false;
@@ -117,4 +119,123 @@ export async function startExtensionRelay() {
       stopped = true;
     },
   };
+}
+
+export async function syncExtensionScheduler() {
+  const extensionDetected = await pingExtensionBridge(400);
+  if (!extensionDetected) {
+    return { extensionDetected: false, synced: false, alarmCount: 0 };
+  }
+
+  const [tokenRes, schedulesRes] = await Promise.all([
+    apiFetch("/api/auth/extension-token", { method: "POST" }),
+    apiFetch("/api/schedules"),
+  ]);
+
+  if (!tokenRes.ok || !schedulesRes.ok) {
+    return {
+      extensionDetected: true,
+      synced: false,
+      alarmCount: 0,
+      error: "Failed to authorize or load schedules for Chrome Extension sync.",
+    };
+  }
+
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  const schedulesData = await schedulesRes.json().catch(() => ({}));
+  const requestId = `sync_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  return await new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      resolve({
+        extensionDetected: true,
+        synced: false,
+        alarmCount: 0,
+        error:
+          "Extension did not confirm schedule sync. Reload the unpacked extension in chrome://extensions to enable background alarms.",
+      });
+    }, 1500);
+
+    function handleMessage(event) {
+      if (event.source !== window) return;
+      if (
+        event.data?.source === "NCAP_EXTENSION" &&
+        event.data?.type === "EXTENSION_CONFIG_SYNCED" &&
+        event.data?.requestId === requestId
+      ) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", handleMessage);
+        resolve({
+          extensionDetected: true,
+          synced: Boolean(event.data.ok),
+          alarmCount: event.data.alarmCount || 0,
+          error: event.data.error || null,
+        });
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    window.postMessage(
+      {
+        source: "NCAP_APP",
+        type: "SYNC_EXTENSION_CONFIG",
+        requestId,
+        config: {
+          apiBaseUrl: window.location.origin,
+          token: tokenData.token,
+          schedules: schedulesData.schedules || [],
+        },
+      },
+      window.location.origin,
+    );
+  });
+}
+
+export async function clearExtensionScheduler() {
+  const extensionDetected = await pingExtensionBridge(250);
+  if (!extensionDetected) return { ok: false };
+
+  const requestId = `clear_${Date.now()}`;
+  return await new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      resolve({ ok: false });
+    }, 500);
+
+    function handleMessage(event) {
+      if (event.source !== window) return;
+      if (
+        event.data?.source === "NCAP_EXTENSION" &&
+        event.data?.type === "EXTENSION_CONFIG_CLEARED" &&
+        event.data?.requestId === requestId
+      ) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", handleMessage);
+        resolve({ ok: Boolean(event.data.ok) });
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    window.postMessage(
+      {
+        source: "NCAP_APP",
+        type: "CLEAR_EXTENSION_CONFIG",
+        requestId,
+      },
+      window.location.origin,
+    );
+  });
 }

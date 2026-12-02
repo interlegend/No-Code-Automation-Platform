@@ -1,7 +1,20 @@
 console.log("Final Form Bridge initialized!");
 
+const SCHEDULE_ALARM_PREFIX = "ncap_schedule_";
+const STORAGE_KEY_CONFIG = "ncap_scheduler_config";
+let activeBackgroundPollCount = 0;
+
 chrome.runtime.onInstalled.addListener(() => {
   console.log("Final Form Bridge successfully installed!");
+  refreshSchedulesFromBackend().catch((err) =>
+    console.warn("Initial schedule sync skipped:", err?.message),
+  );
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  refreshSchedulesFromBackend().catch((err) =>
+    console.warn("Startup schedule sync skipped:", err?.message),
+  );
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -297,7 +310,214 @@ async function handleBrowserCommand(cmd) {
   throw new Error(`Unsupported browser action: ${cmd.action}`);
 }
 
+function showDesktopNotice(id, title, message) {
+  try {
+    if (!chrome.notifications?.create) return;
+    chrome.notifications.create(id, {
+      type: "basic",
+      iconUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      title,
+      message: String(message || "").slice(0, 240),
+    });
+  } catch {
+    // Ignore if notifications aren't supported
+  }
+}
+
+async function syncScheduleAlarms(schedules = []) {
+  const existingAlarms = await chrome.alarms.getAll();
+  for (const alarm of existingAlarms) {
+    if (alarm.name.startsWith(SCHEDULE_ALARM_PREFIX)) {
+      await chrome.alarms.clear(alarm.name);
+    }
+  }
+
+  let createdCount = 0;
+  for (const s of schedules) {
+    if (!s || !s.workflow_id || !s.enabled || s.paused_reason) continue;
+    const alarmName = `${SCHEDULE_ALARM_PREFIX}${s.workflow_id}`;
+    const type = String(s.schedule_type || "interval").toLowerCase();
+
+    if (type === "daily" || type === "weekly" || type === "monthly") {
+      const targetTs = s.next_run_at ? Date.parse(s.next_run_at) : NaN;
+      const when =
+        Number.isFinite(targetTs) && targetTs > Date.now()
+          ? targetTs
+          : Date.now() + 60000;
+      const periodInMinutes = type === "weekly" ? 10080 : 1440;
+      chrome.alarms.create(alarmName, { when, periodInMinutes });
+    } else {
+      const period = Math.max(0.5, Number(s.interval_minutes) || 5);
+      chrome.alarms.create(alarmName, {
+        delayInMinutes: period,
+        periodInMinutes: period,
+      });
+    }
+    createdCount++;
+  }
+
+  return createdCount;
+}
+
+async function refreshSchedulesFromBackend() {
+  const stored = await chrome.storage.local.get([STORAGE_KEY_CONFIG]);
+  const cfg = stored?.[STORAGE_KEY_CONFIG];
+  if (!cfg?.apiBaseUrl || !cfg?.token) return 0;
+
+  const res = await fetch(`${cfg.apiBaseUrl}/api/schedules`, {
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+    },
+  });
+  if (!res.ok) return 0;
+  const data = await res.json().catch(() => ({}));
+  const schedules = Array.isArray(data.schedules) ? data.schedules : [];
+  await chrome.storage.local.set({
+    [STORAGE_KEY_CONFIG]: {
+      ...cfg,
+      schedules,
+      updatedAt: Date.now(),
+    },
+  });
+  return await syncScheduleAlarms(schedules);
+}
+
+async function runScheduledWorkflowInBackground(workflowId) {
+  const stored = await chrome.storage.local.get([STORAGE_KEY_CONFIG]);
+  const cfg = stored?.[STORAGE_KEY_CONFIG];
+  if (!cfg?.apiBaseUrl || !cfg?.token) {
+    console.warn("Background alarm skipped: NCAP extension config missing.");
+    return;
+  }
+
+  const baseUrl = cfg.apiBaseUrl.replace(/\/+$/, "");
+  const headers = {
+    Authorization: `Bearer ${cfg.token}`,
+    "Content-Type": "application/json",
+    "X-Requested-With": "NCAP",
+  };
+
+  let stopPolling = false;
+  activeBackgroundPollCount++;
+
+  const pollLoop = async () => {
+    while (!stopPolling) {
+      try {
+        const res = await fetch(`${baseUrl}/browser/commands/next`, {
+          headers: { Authorization: `Bearer ${cfg.token}` },
+        });
+        if (res.status === 401) {
+          stopPolling = true;
+          break;
+        }
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.command) {
+            let report;
+            try {
+              report = await handleBrowserCommand(data.command);
+            } catch (cmdErr) {
+              report = {
+                commandId: data.command.id,
+                status: "error",
+                result: null,
+                error: cmdErr?.message || "Browser command failed",
+              };
+            }
+            await fetch(`${baseUrl}/browser/commands/${data.command.id}/result`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(report),
+            });
+            continue;
+          }
+        }
+      } catch (err) {
+        console.warn("Background poll error:", err?.message);
+      }
+      await sleep(350);
+    }
+  };
+
+  const pollPromise = pollLoop();
+
+  try {
+    const runRes = await fetch(`${baseUrl}/api/schedules/${workflowId}/run`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    const runData = await runRes.json().catch(() => ({}));
+
+    if (runData?.status === "paused") {
+      await chrome.alarms.clear(`${SCHEDULE_ALARM_PREFIX}${workflowId}`);
+      showDesktopNotice(
+        `ncap-paused-${workflowId}`,
+        "NCAP Schedule Paused",
+        runData.message ||
+          "Portal session expired. Sign in manually in Chrome, then click Resume in NCAP.",
+      );
+    } else if (!runRes.ok && runData?.message) {
+      showDesktopNotice(
+        `ncap-error-${workflowId}`,
+        "NCAP Scheduled Run Failed",
+        runData.message,
+      );
+    }
+  } catch (err) {
+    console.error("Background scheduled trigger failed:", err);
+  } finally {
+    stopPolling = true;
+    activeBackgroundPollCount = Math.max(0, activeBackgroundPollCount - 1);
+    await pollPromise.catch(() => {});
+  }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (!alarm?.name?.startsWith(SCHEDULE_ALARM_PREFIX)) return;
+  const workflowId = alarm.name.slice(SCHEDULE_ALARM_PREFIX.length);
+  if (!workflowId) return;
+  console.log("NCAP background alarm fired for workflow:", workflowId);
+  runScheduledWorkflowInBackground(workflowId);
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "SYNC_EXTENSION_CONFIG") {
+    const { apiBaseUrl, token, schedules = [] } = message.config || {};
+    (async () => {
+      if (apiBaseUrl && token) {
+        await chrome.storage.local.set({
+          [STORAGE_KEY_CONFIG]: {
+            apiBaseUrl: String(apiBaseUrl).replace(/\/+$/, ""),
+            token: String(token),
+            schedules,
+            updatedAt: Date.now(),
+          },
+        });
+      }
+      const alarmCount = await syncScheduleAlarms(schedules);
+      sendResponse({ ok: true, alarmCount });
+    })().catch((err) => {
+      sendResponse({ ok: false, error: err?.message || "Sync failed" });
+    });
+    return true;
+  }
+
+  if (message?.type === "CLEAR_EXTENSION_CONFIG") {
+    (async () => {
+      await chrome.storage.local.remove([STORAGE_KEY_CONFIG]);
+      const existingAlarms = await chrome.alarms.getAll();
+      for (const alarm of existingAlarms) {
+        if (alarm.name.startsWith(SCHEDULE_ALARM_PREFIX)) {
+          await chrome.alarms.clear(alarm.name);
+        }
+      }
+      sendResponse({ ok: true });
+    })().catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
   if (message?.type === "EXECUTE_BROWSER_COMMAND") {
     const cmd = message.command;
     console.log("COMMAND RECEIVED FROM PAGE BRIDGE:", cmd);
