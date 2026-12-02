@@ -15,6 +15,7 @@ import {
   INITIAL_TEST_NODES,
   INITIAL_TEST_EDGES,
 } from "../utils/initialTestWorkflow.js";
+import { getTemplateById } from "../utils/workflowTemplates.js";
 import { apiFetch } from "../utils/apiClient.js";
 import { ReactFlowProvider, useNodesState, useEdgesState } from "@xyflow/react";
 import { useEffect, useState } from "react";
@@ -23,18 +24,32 @@ import { useSearchParams } from "react-router-dom";
 function Create_Automation() {
   const [searchParams] = useSearchParams();
   const requestedWorkflowId = searchParams.get("workflowId");
+  const requestedTemplateId = searchParams.get("template");
+  const initialTemplate = !requestedWorkflowId
+    ? getTemplateById(requestedTemplateId)
+    : null;
 
   const [blockSearch, setBlockSearch] = useState("");
   const [showResults, setShowResults] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState(
-    requestedWorkflowId ? [] : INITIAL_TEST_NODES,
+    requestedWorkflowId
+      ? []
+      : initialTemplate
+        ? JSON.parse(JSON.stringify(initialTemplate.nodes))
+        : INITIAL_TEST_NODES,
   );
   const [edges, setEdges, onEdgesChange] = useEdgesState(
-    requestedWorkflowId ? [] : INITIAL_TEST_EDGES,
+    requestedWorkflowId
+      ? []
+      : initialTemplate
+        ? JSON.parse(JSON.stringify(initialTemplate.edges))
+        : INITIAL_TEST_EDGES,
   );
 
   const [workflowId, setWorkflowId] = useState(requestedWorkflowId || null);
-  const [workflowName, setWorkflowName] = useState("Untitled Automation");
+  const [workflowName, setWorkflowName] = useState(
+    initialTemplate ? initialTemplate.name : "Untitled Automation",
+  );
   const [loadError, setLoadError] = useState("");
 
   const [selectedNode, setSelectedNode] = useState(null);
@@ -44,38 +59,51 @@ function Create_Automation() {
   const [displaynodes, setDisplayNodes] = useState([]);
 
   useEffect(() => {
-    if (!requestedWorkflowId) {
-      return;
+    if (requestedWorkflowId) {
+      let cancelled = false;
+      setLoadError("");
+
+      apiFetch(`/api/workflows/${requestedWorkflowId}`)
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.message || "Unable to load workflow");
+          }
+          return data.workflow;
+        })
+        .then((workflow) => {
+          if (cancelled) return;
+          setNodes(workflow.nodes || []);
+          setEdges(workflow.edges || []);
+          setWorkflowId(workflow.id);
+          setWorkflowName(workflow.name || "Untitled Automation");
+          setSelectedNode(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setLoadError(err.message || "Unable to load workflow");
+          setWorkflowId(null);
+        });
+
+      return () => {
+        cancelled = true;
+      };
     }
 
-    let cancelled = false;
-    setLoadError("");
-
-    apiFetch(`/api/workflows/${requestedWorkflowId}`)
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.message || "Unable to load workflow");
-        }
-        return data.workflow;
-      })
-      .then((workflow) => {
-        if (cancelled) return;
-        setNodes(workflow.nodes || []);
-        setEdges(workflow.edges || []);
-        setWorkflowId(workflow.id);
-        setWorkflowName(workflow.name || "Untitled Automation");
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setLoadError(err.message || "Unable to load workflow");
+    if (requestedTemplateId) {
+      const tpl = getTemplateById(requestedTemplateId);
+      if (tpl) {
+        setNodes(JSON.parse(JSON.stringify(tpl.nodes)));
+        setEdges(JSON.parse(JSON.stringify(tpl.edges)));
         setWorkflowId(null);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [requestedWorkflowId, setNodes, setEdges]);
+        setWorkflowName(tpl.name);
+        setSelectedNode(null);
+        setLoadError("");
+      } else {
+        setLoadError(`Template "${requestedTemplateId}" was not found.`);
+      }
+    }
+  }, [requestedWorkflowId, requestedTemplateId, setNodes, setEdges]);
 
   return (
     <div className="flex flex-col w-full h-screen flex-1">

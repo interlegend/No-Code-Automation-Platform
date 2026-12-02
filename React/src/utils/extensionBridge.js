@@ -239,3 +239,56 @@ export async function clearExtensionScheduler() {
     );
   });
 }
+
+export async function pickElementFromActiveTab(timeoutMs = 60000) {
+  const extensionDetected = await pingExtensionBridge(400);
+  if (!extensionDetected) {
+    return {
+      ok: false,
+      error:
+        "Final Form Bridge Chrome Extension was not detected. Enable or reload the unpacked extension in chrome://extensions and refresh this page.",
+    };
+  }
+
+  const requestId = `pick_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return await new Promise((resolve) => {
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", handleMessage);
+      resolve({
+        ok: false,
+        error: "Element picker timed out after 60 seconds.",
+      });
+    }, timeoutMs);
+
+    function handleMessage(event) {
+      if (event.source !== window) return;
+      if (
+        event.data?.source === "NCAP_EXTENSION" &&
+        event.data?.type === "ELEMENT_PICKED" &&
+        event.data?.requestId === requestId
+      ) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener("message", handleMessage);
+        resolve(
+          event.data.result || { ok: false, error: "Element picker failed." },
+        );
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+    window.postMessage(
+      {
+        source: "NCAP_APP",
+        type: "PICK_ELEMENT",
+        requestId,
+      },
+      window.location.origin,
+    );
+  });
+}

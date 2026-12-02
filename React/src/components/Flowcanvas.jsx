@@ -120,6 +120,13 @@ function Flowcanvas({
         <div className="w-full h-full" onDragOver={handleDragOver} onDrop={handleDrop}>
             <ReactFlow nodes={nodes} onNodesChange={onNodesChange} edges={edges} onEdgesChange={onEdgesChange} onConnect={onConnect} nodeTypes={nodeTypes} connectionLineComponent={CustomConnectionLine}
                 elevateEdgesOnSelect={true}
+                onNodesDelete={(deleted) => {
+                    if (onNodeSelect && Array.isArray(deleted) && deleted.length > 0) {
+                        onNodeSelect((prev) =>
+                            prev && deleted.some((d) => d.id === prev.id) ? null : prev
+                        );
+                    }
+                }}
                 defaultEdgeOptions={{
                     type: "simplebezier",
                     style: {
@@ -145,7 +152,6 @@ function Flowcanvas({
 
                 }}
                 onNodeClick={(event, node) => {
-                    console.log("Node clicked:", node);
                     onNodeSelect(node);
                 }}
             >

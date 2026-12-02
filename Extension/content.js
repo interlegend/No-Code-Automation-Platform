@@ -285,6 +285,276 @@ if (
     );
   }
 
+  function generateCssSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    const escapeCss =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape
+        : (v) => String(v).replace(/([^\w-])/g, "\\$1");
+
+    const isUnique = (sel) => {
+      try {
+        return document.querySelectorAll(sel).length === 1;
+      } catch {
+        return false;
+      }
+    };
+
+    if (el.id) {
+      const byId = `#${escapeCss(el.id)}`;
+      if (isUnique(byId)) return byId;
+    }
+
+    const testId = el.getAttribute("data-testid");
+    if (testId) {
+      const byTestId = `[data-testid="${testId.replace(/"/g, '\\"')}"]`;
+      if (isUnique(byTestId)) return byTestId;
+    }
+
+    const tag = el.tagName.toLowerCase();
+    const nameAttr = el.getAttribute("name");
+    if (nameAttr) {
+      const byName = `${tag}[name="${nameAttr.replace(/"/g, '\\"')}"]`;
+      if (isUnique(byName)) return byName;
+    }
+
+    const parts = [];
+    let current = el;
+    for (let depth = 0; current && current.nodeType === 1 && depth < 5; depth++) {
+      const curTag = current.tagName.toLowerCase();
+      if (curTag === "html" || curTag === "body") {
+        parts.unshift(curTag);
+        break;
+      }
+
+      if (current.id && depth > 0) {
+        const idSel = `#${escapeCss(current.id)}`;
+        if (isUnique(idSel)) {
+          parts.unshift(idSel);
+          const joined = parts.join(" > ");
+          if (isUnique(joined)) return joined;
+        }
+      }
+
+      const validClasses = Array.from(current.classList || [])
+        .filter((c) => c && !c.startsWith("ncap-") && /^[a-zA-Z_-][\w-]*$/.test(c))
+        .slice(0, 2);
+
+      let segment = curTag;
+      if (validClasses.length > 0) {
+        const classCandidate = `${curTag}.${validClasses.map(escapeCss).join(".")}`;
+        if (depth === 0 && isUnique(classCandidate)) {
+          return classCandidate;
+        }
+        segment = classCandidate;
+      }
+
+      const parent = current.parentElement;
+      if (parent) {
+        const sameTagSiblings = Array.from(parent.children).filter(
+          (child) => child.tagName === current.tagName,
+        );
+        if (sameTagSiblings.length > 1) {
+          const idx = sameTagSiblings.indexOf(current) + 1;
+          segment = `${segment}:nth-of-type(${idx})`;
+        }
+      }
+
+      parts.unshift(segment);
+      const joined = parts.join(" > ");
+      if (isUnique(joined)) return joined;
+      current = parent;
+    }
+
+    return parts.join(" > ") || tag;
+  }
+
+  let activePickerCleanup = null;
+
+  function startElementPicker() {
+    if (typeof activePickerCleanup === "function") {
+      activePickerCleanup(false);
+    }
+
+    return new Promise((resolve) => {
+      const root = document.body || document.documentElement;
+      const box = document.createElement("div");
+      box.id = "ncap-picker-box";
+      Object.assign(box.style, {
+        position: "fixed",
+        pointerEvents: "none",
+        border: "2.5px solid #4F46E5",
+        backgroundColor: "rgba(79, 70, 229, 0.14)",
+        borderRadius: "4px",
+        zIndex: "2147483645",
+        display: "none",
+      });
+
+      const label = document.createElement("div");
+      label.id = "ncap-picker-label";
+      Object.assign(label.style, {
+        position: "fixed",
+        pointerEvents: "none",
+        backgroundColor: "#312E81",
+        color: "#FFFFFF",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        fontSize: "11px",
+        fontWeight: "600",
+        padding: "4px 8px",
+        borderRadius: "6px",
+        boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
+        zIndex: "2147483647",
+        maxWidth: "360px",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        display: "none",
+      });
+
+      const banner = document.createElement("div");
+      banner.id = "ncap-picker-banner";
+      Object.assign(banner.style, {
+        position: "fixed",
+        top: "12px",
+        left: "50%",
+        transform: "translateX(-50%)",
+        backgroundColor: "#1E1B4B",
+        color: "#FFFFFF",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+        fontSize: "13px",
+        fontWeight: "600",
+        padding: "10px 16px",
+        borderRadius: "9999px",
+        boxShadow: "0 10px 25px rgba(0,0,0,0.3)",
+        zIndex: "2147483647",
+        display: "flex",
+        alignItems: "center",
+        gap: "10px",
+      });
+      banner.innerHTML =
+        '<span>NCAP Element Picker: Hover & click any element to capture its selector</span><button id="ncap-picker-cancel" type="button" style="background:#4338CA;color:#fff;border:none;border-radius:9999px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;">Cancel (Esc)</button>';
+
+      root.appendChild(box);
+      root.appendChild(label);
+      root.appendChild(banner);
+
+      let hoveredEl = null;
+      let settled = false;
+
+      const cleanup = () => {
+        document.removeEventListener("mousemove", onMouseMove, true);
+        document.removeEventListener("mousedown", onMouseDown, true);
+        document.removeEventListener("click", onClick, true);
+        document.removeEventListener("keydown", onKeyDown, true);
+        box.remove();
+        label.remove();
+        banner.remove();
+        activePickerCleanup = null;
+      };
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      };
+
+      activePickerCleanup = (silent) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (!silent) {
+          resolve({
+            ok: false,
+            cancelled: true,
+            error: "Element selection cancelled.",
+          });
+        }
+      };
+
+      const isPickerUi = (target) =>
+        target &&
+        (target === banner ||
+          banner.contains(target) ||
+          target === box ||
+          target === label);
+
+      const onMouseMove = (e) => {
+        if (isPickerUi(e.target)) {
+          box.style.display = "none";
+          label.style.display = "none";
+          hoveredEl = null;
+          return;
+        }
+        hoveredEl = e.target;
+        const rect = e.target.getBoundingClientRect();
+        box.style.display = "block";
+        box.style.left = `${rect.left}px`;
+        box.style.top = `${rect.top}px`;
+        box.style.width = `${Math.max(rect.width, 4)}px`;
+        box.style.height = `${Math.max(rect.height, 4)}px`;
+
+        const sel = generateCssSelector(e.target);
+        label.textContent = `${e.target.tagName.toLowerCase()} · ${sel}`;
+        label.style.display = "block";
+        label.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 370))}px`;
+        label.style.top = `${rect.top >= 36 ? rect.top - 28 : Math.min(window.innerHeight - 32, rect.bottom + 6)}px`;
+      };
+
+      const onMouseDown = (e) => {
+        if (isPickerUi(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+
+      const onClick = (e) => {
+        if (e.target?.id === "ncap-picker-cancel") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish({
+            ok: false,
+            cancelled: true,
+            error: "Element selection cancelled.",
+          });
+          return;
+        }
+        if (isPickerUi(e.target)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        const targetEl = hoveredEl || e.target;
+        const selector = generateCssSelector(targetEl);
+        const textPreview = (targetEl.innerText || targetEl.textContent || "")
+          .trim()
+          .slice(0, 120);
+        finish({
+          ok: true,
+          selector,
+          tagName: targetEl.tagName,
+          textPreview,
+          pageUrl: window.location.href,
+        });
+      };
+
+      const onKeyDown = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          finish({
+            ok: false,
+            cancelled: true,
+            error: "Element selection cancelled.",
+          });
+        }
+      };
+
+      document.addEventListener("mousemove", onMouseMove, true);
+      document.addEventListener("mousedown", onMouseDown, true);
+      document.addEventListener("click", onClick, true);
+      document.addEventListener("keydown", onKeyDown, true);
+    });
+  }
+
   async function handleContentAction(message) {
     const action = message?.action;
     const rawSelector = message?.payload?.selector;
@@ -293,6 +563,10 @@ if (
 
     if (action === "GET_PAGE_TITLE") {
       return { ok: true, title: document.title };
+    }
+
+    if (action === "PICK_ELEMENT") {
+      return await startElementPicker();
     }
 
     if (!selector) {

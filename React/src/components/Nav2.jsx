@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import {
+  pingExtensionBridge,
   startExtensionRelay,
   syncExtensionScheduler,
 } from "../utils/extensionBridge.js";
@@ -64,8 +65,23 @@ function Nav2({
   const [scheduleError, setScheduleError] = useState("");
   const [scheduleNotice, setScheduleNotice] = useState("");
 
+  // Guide & extension health modal state
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [extBridgeStatus, setExtBridgeStatus] = useState("idle");
+
   // Non-blocking status / error banner (works cleanly inside iframes)
   const [feedback, setFeedback] = useState(null);
+
+  const checkExtensionStatus = async () => {
+    setExtBridgeStatus("checking");
+    const connected = await pingExtensionBridge(500);
+    setExtBridgeStatus(connected ? "connected" : "missing");
+  };
+
+  const openGuideModal = () => {
+    setShowGuideModal(true);
+    checkExtensionStatus();
+  };
 
   const showFeedback = (type, message) => {
     setFeedback({ type, message });
@@ -665,6 +681,13 @@ function Nav2({
             onClick={() => setShowTelegramModal(true)}
           >
             Telegram
+          </button>
+          <button
+            type="button"
+            className="py-1.5 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer font-medium"
+            onClick={openGuideModal}
+          >
+            Guide
           </button>
           <button
             type="button"
@@ -1276,6 +1299,130 @@ function Nav2({
                 )
               }
             />
+          </div>
+        </div>
+      )}
+      {showGuideModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ncap-guide-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
+        >
+          <div className="w-full max-w-xl bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4 max-h-[88vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2
+                id="ncap-guide-title"
+                className="text-lg font-bold text-gray-900"
+              >
+                NCAP Quick Setup &amp; Extension Guide
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(false)}
+                className="text-gray-500 hover:text-gray-800 font-bold px-2 py-1 rounded cursor-pointer"
+                aria-label="Close guide dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl border border-gray-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-gray-900">
+                  Chrome Extension Bridge
+                </div>
+                <div className="text-xs text-gray-600 mt-0.5">
+                  {extBridgeStatus === "connected"
+                    ? "Connected — Demo Run, Selector Picker, and background chrome.alarms are ready."
+                    : extBridgeStatus === "checking"
+                      ? "Checking extension bridge..."
+                      : "Not detected on this tab. Load or reload the unpacked Extension folder in chrome://extensions and refresh this page."}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                    extBridgeStatus === "connected"
+                      ? "bg-green-100 text-green-700"
+                      : extBridgeStatus === "checking"
+                        ? "bg-gray-100 text-gray-600"
+                        : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {extBridgeStatus === "connected"
+                    ? "Connected"
+                    : extBridgeStatus === "checking"
+                      ? "Checking"
+                      : "Not Detected"}
+                </span>
+                <button
+                  type="button"
+                  onClick={checkExtensionStatus}
+                  className="px-3 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold cursor-pointer"
+                >
+                  Recheck
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 text-sm text-gray-700">
+              <div className="p-3 rounded-xl border border-gray-200">
+                <div className="font-bold text-gray-900">
+                  1. Attach to an Open Portal Tab
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Sign into your campus/web portal manually in Chrome, then add
+                  a <span className="font-semibold">Target Tab</span> block
+                  (e.g. URL contains <span className="font-mono">vtop</span>)
+                  instead of storing portal passwords in workflows.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-gray-200">
+                <div className="font-bold text-gray-900">
+                  2. Capture Selectors Visually
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Click any browser node (Click, Read text, Extract Data) and
+                  press <span className="font-semibold">Pick from Tab</span> in
+                  the right Config inspector to point-and-click any page element
+                  without opening DevTools.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl border border-gray-200">
+                <div className="font-bold text-gray-900">
+                  3. Detect Changes &amp; Schedule Background Alerts
+                </div>
+                <p className="text-xs text-gray-600 mt-1">
+                  Wire <span className="font-semibold">Compare / Diff</span>{" "}
+                  into <span className="font-semibold">Condition</span> (
+                  <span className="font-mono">{"{{diff.hasChanged}} == true"}</span>
+                  ) and <span className="font-semibold">Send Notification</span>
+                  , then click <span className="font-semibold">Schedule</span>{" "}
+                  to run locally via Chrome Extension alarms even when the
+                  editor tab is closed.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-900">
+              <div className="font-bold mb-1">Variable Cheatsheet</div>
+              <div className="font-mono space-y-0.5">
+                <div>{"{{extracted_text}} · {{extracted_data}}"}</div>
+                <div>{"{{diff.hasChanged}} · {{diff.summaryText}}"}</div>
+                <div>{"{{diff.added.length}} · {{extracted_data[0].col}}"}</div>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowGuideModal(false)}
+                className="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -50,6 +50,23 @@ window.addEventListener("message", (event) => {
     return;
   }
 
+  if (event.data.type === "PICK_ELEMENT") {
+    chrome.runtime.sendMessage({ type: "PICK_ELEMENT" }, (res) => {
+      window.postMessage(
+        {
+          source: "NCAP_EXTENSION",
+          type: "ELEMENT_PICKED",
+          requestId: event.data.requestId,
+          result: chrome.runtime.lastError
+            ? { ok: false, error: chrome.runtime.lastError.message }
+            : res || { ok: false, error: "Element picker failed" },
+        },
+        window.location.origin,
+      );
+    });
+    return;
+  }
+
   if (event.data.type === "EXECUTE_BROWSER_COMMAND") {
     const command = event.data.command;
 

@@ -518,6 +518,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "PICK_ELEMENT") {
+    (async () => {
+      const targetTab = await resolveTargetTab(null);
+      try {
+        await chrome.tabs.update(targetTab.id, { active: true });
+        if (targetTab.windowId != null) {
+          await chrome.windows.update(targetTab.windowId, { focused: true });
+        }
+      } catch {
+        // Ignore window focus errors
+      }
+      await waitForTabComplete(targetTab.id, 3000);
+      await chrome.scripting.executeScript({
+        target: { tabId: targetTab.id },
+        files: ["content.js"],
+      });
+      const response = await chrome.tabs.sendMessage(targetTab.id, {
+        action: "PICK_ELEMENT",
+        payload: {},
+      });
+      sendResponse(response || { ok: false, error: "No response from page" });
+    })().catch((err) => {
+      sendResponse({
+        ok: false,
+        error:
+          err?.message ||
+          "Could not start element picker. Open a regular http/https website tab first.",
+      });
+    });
+    return true;
+  }
+
   if (message?.type === "EXECUTE_BROWSER_COMMAND") {
     const cmd = message.command;
     console.log("COMMAND RECEIVED FROM PAGE BRIDGE:", cmd);
