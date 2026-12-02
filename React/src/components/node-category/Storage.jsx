@@ -1,6 +1,6 @@
 import play from '../../assets/play.png'
 import Arr_map from '../Arr_map.jsx'
-function Storage() {
+function Storage({ search = "" }) {
 
     const arr = [
         {
@@ -41,7 +41,7 @@ function Storage() {
         }
     ]
     return (
-        <Arr_map arr={arr} Title="STORAGE" />
+        <Arr_map arr={arr} Title="STORAGE" search={search} />
     )
 }
 

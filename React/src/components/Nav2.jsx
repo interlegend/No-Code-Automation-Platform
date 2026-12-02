@@ -37,6 +37,13 @@ function Nav2({
   const [loadingWorkflowId, setLoadingWorkflowId] = useState(null);
   const [loadError, setLoadError] = useState("");
 
+  // History modal state
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [runHistory, setRunHistory] = useState([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [inspectingRunId, setInspectingRunId] = useState(null);
+
   // Non-blocking status / error banner (works cleanly inside iframes)
   const [feedback, setFeedback] = useState(null);
 
@@ -197,6 +204,70 @@ function Nav2({
     }
   };
 
+  const openHistoryModal = async () => {
+    setShowHistoryModal(true);
+    setHistoryError("");
+    setIsLoadingHistory(true);
+    try {
+      const response = await apiFetch("/api/runs?limit=25");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          result.message || `Failed to load execution history (${response.status})`,
+        );
+      }
+      setRunHistory(result.runs || []);
+    } catch (err) {
+      setHistoryError(err.message || "Failed to load execution history");
+      setRunHistory([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  };
+
+  const handleInspectRun = async (runSummary) => {
+    setHistoryError("");
+    setInspectingRunId(runSummary.id);
+    try {
+      const response = await apiFetch(`/api/runs/${runSummary.id}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          result.message || `Failed to load run details (${response.status})`,
+        );
+      }
+      const runRecord = result.run;
+      setDisplayNodes(nodes || []);
+      setExecutionOrder(runRecord.executionOrder || []);
+      setVariables(runRecord.variables || {});
+      setNodeOutputs(runRecord.nodeOutputs || {});
+      setShowHistoryModal(false);
+      setShowResults(true);
+    } catch (err) {
+      setHistoryError(err.message || "Failed to inspect execution run");
+    } finally {
+      setInspectingRunId(null);
+    }
+  };
+
+  const handleDeleteRun = async (runId) => {
+    setHistoryError("");
+    try {
+      const response = await apiFetch(`/api/runs/${runId}`, {
+        method: "DELETE",
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          result.message || `Failed to delete run (${response.status})`,
+        );
+      }
+      setRunHistory((prev) => prev.filter((item) => item.id !== runId));
+    } catch (err) {
+      setHistoryError(err.message || "Failed to delete execution run");
+    }
+  };
+
   const BROWSER_NODE_TYPES = new Set([
     "target_tab",
     "openwebsite",
@@ -225,7 +296,12 @@ function Nav2({
       return;
     }
     try {
-      const data = { nodes, edges };
+      const data = {
+        nodes,
+        edges,
+        workflowId: workflowId || null,
+        workflowName: workflowName || "Untitled Automation",
+      };
       const response = await apiFetch("/run-automation", {
         method: "POST",
         body: JSON.stringify(data),
@@ -293,6 +369,13 @@ function Nav2({
             onClick={openLoadModal}
           >
             Load
+          </button>
+          <button
+            type="button"
+            className="py-1.5 px-3 rounded-xl hover:bg-gray-100 transition border border-gray-300 cursor-pointer font-medium"
+            onClick={openHistoryModal}
+          >
+            History
           </button>
           <button
             type="button"
@@ -510,6 +593,116 @@ function Nav2({
               <button
                 type="button"
                 onClick={() => setShowLoadModal(false)}
+                className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showHistoryModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="run-history-title"
+          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4"
+        >
+          <div className="w-full max-w-2xl bg-white rounded-2xl border border-gray-200 shadow-xl p-6 flex flex-col gap-4 max-h-[82vh]">
+            <div className="flex items-center justify-between">
+              <h2
+                id="run-history-title"
+                className="text-lg font-bold text-gray-900"
+              >
+                Execution History
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="text-gray-500 hover:text-gray-800 font-bold px-2 py-1 rounded cursor-pointer"
+                aria-label="Close history dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            {historyError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium"
+              >
+                {historyError}
+              </div>
+            )}
+
+            <div className="overflow-y-auto flex-1 flex flex-col gap-2">
+              {isLoadingHistory ? (
+                <div className="py-8 text-center text-gray-500 text-sm">
+                  Loading execution runs...
+                </div>
+              ) : runHistory.length === 0 ? (
+                <div className="py-8 text-center text-gray-500 text-sm">
+                  No workflow runs recorded yet. Click "Demo Run" to record your
+                  first run.
+                </div>
+              ) : (
+                runHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-gray-200 hover:border-indigo-300 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-xs font-bold uppercase ${
+                            item.status === "success"
+                              ? "bg-green-100 text-green-700"
+                              : "bg-red-100 text-red-700"
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                        <span className="font-semibold text-gray-900 truncate">
+                          {item.workflow_name}
+                        </span>
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        {item.started_at} · {item.duration_ms}ms ·{" "}
+                        {item.nodes_executed} nodes
+                      </div>
+                      {item.error_message && (
+                        <div className="text-xs text-red-600 mt-1 break-words">
+                          {item.error_message}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={inspectingRunId === item.id}
+                        onClick={() => handleInspectRun(item)}
+                        className="py-1.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {inspectingRunId === item.id ? "Loading..." : "Inspect"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRun(item.id)}
+                        className="py-1.5 px-3 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
                 className="py-2 px-4 rounded-xl border border-gray-300 text-gray-700 hover:bg-gray-100 font-semibold cursor-pointer"
               >
                 Close

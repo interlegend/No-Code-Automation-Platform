@@ -1,7 +1,7 @@
 import play from "../../assets/play.png";
 import Arr_map from "../Arr_map.jsx";
 
-function Browser() {
+function Browser({ search = "" }) {
   const arr = [
     {
       type: "target_tab",
@@ -160,7 +160,7 @@ function Browser() {
     },
   ];
 
-  return <Arr_map arr={arr} Title="BROWSER" />;
+  return <Arr_map arr={arr} Title="BROWSER" search={search} />;
 }
 
 export default Browser;

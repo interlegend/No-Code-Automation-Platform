@@ -16,7 +16,18 @@ function formatDisplayValue(value) {
     return String(value);
 }
 
-function Execution_results({ onClose, Executionorder = [], variables = {}, nodeOutputs = {}, displaynodes = [] }) {
+function Execution_results({
+    onClose,
+    Executionorder = [],
+    variables = {},
+    nodeOutputs = {},
+    displaynodes = [],
+    status = "success",
+    errorMessage = "",
+    workflowName = "",
+    startedAt = "",
+    durationMs = null,
+}) {
 
     const stats = [
         {
@@ -81,17 +92,33 @@ function Execution_results({ onClose, Executionorder = [], variables = {}, nodeO
                 <div className="flex w-full justify-between">
                     <h1 className="flex gap-2 justify-center items-center"><img src={play} className="h-10 w-10" />
                         <div className="flex flex-col ">
-                            <h1 className="font-bold">Execution Results</h1>
-                            <div>Workflow executed successfully</div>
+                            <h1 className="font-bold">
+                                Execution Results{workflowName ? ` — ${workflowName}` : ""}
+                            </h1>
+                            <div className={status === "error" ? "text-red-600 text-sm" : "text-gray-600 text-sm"}>
+                                {status === "error"
+                                    ? errorMessage || "Workflow execution failed"
+                                    : "Workflow executed successfully"}
+                            </div>
                         </div>
 
                     </h1>
                     <div className="flex gap-4 justify-center items-center
                     ">
                         <div className="flex flex-col gap-2 ">
-                            <div className="px-2 py-1 bg-green-200 text-green-600 rounded-full font-semibold full text-sm w-fit self-end">Success
+                            <div
+                                className={`px-2 py-1 rounded-full font-semibold text-sm w-fit self-end ${
+                                    status === "error"
+                                        ? "bg-red-100 text-red-700"
+                                        : "bg-green-200 text-green-600"
+                                }`}
+                            >
+                                {status === "error" ? "Error" : "Success"}
                             </div>
-                            <h1>Executed at {executedAt}</h1>
+                            <h1 className="text-xs text-gray-500">
+                                {startedAt ? `Run at ${startedAt}` : `Executed at ${executedAt}`}
+                                {durationMs != null ? ` (${durationMs}ms)` : ""}
+                            </h1>
                         </div>
                         <button className="font-semibold text-xl border-transparent-2 shadow-md p-2 hover:bg-gray-100 hover:cursor-pointer" onClick={onClose}>X</button>
                         <br />

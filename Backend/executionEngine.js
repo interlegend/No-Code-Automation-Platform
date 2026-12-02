@@ -1,9 +1,12 @@
 import validateGraph from "./workflowValidator.js";
 import { executeBrowserCommand } from "./browserBridge.js";
 import { setStorageValue, getStorageValue } from "./database/kvStorage.js";
+import { getUserNotificationSettings } from "./database/userSettings.js";
+import { sendTelegramMessage } from "./notifications/telegram.js";
 
 const MAX_EXECUTION_STEPS = 1000;
 const MAX_LOOP_ITERATIONS = 500;
+
 
 function resolveVariablePath(pathStr, context) {
   if (!pathStr || typeof pathStr !== "string") return undefined;
@@ -348,6 +351,8 @@ async function executionEngine(nodes, edges, options = {}) {
     const num1 = Number(firstValue);
     const num2 = Number(secondValue);
     const bothNumeric =
+      typeof firstValue !== "boolean" &&
+      typeof secondValue !== "boolean" &&
       firstValue !== "" &&
       secondValue !== "" &&
       firstValue !== null &&
@@ -417,12 +422,14 @@ async function executionEngine(nodes, edges, options = {}) {
     if (!key) return null;
 
     let val;
-    // Check if rawVal references another variable directly
-    if (typeof rawVal === "string" && context.variables.has(rawVal.trim())) {
+    if (rawVal !== null && typeof rawVal === "object") {
+      val = rawVal;
+    } else if (typeof rawVal === "string" && context.variables.has(rawVal.trim())) {
+      // Check if rawVal references another variable directly
       val = context.variables.get(rawVal.trim());
     } else {
       const resolved = resolveVariablePath(
-        String(rawVal).replace(/^\{\{\s*|\s*\}\}$/g, ""),
+        String(rawVal ?? "").replace(/^\{\{\s*|\s*\}\}$/g, ""),
         context,
       );
       if (resolved !== undefined) {
@@ -559,6 +566,381 @@ async function executionEngine(nodes, edges, options = {}) {
     return val;
   };
 
+  const deepEqual = (a, b) => {
+    if (a === b) return true;
+    if (a == null || b == null) return a === b;
+    if (typeof a !== typeof b) return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+        return false;
+      }
+      for (let i = 0; i < a.length; i++) {
+        if (!deepEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (typeof a === "object") {
+      const keysA = Object.keys(a);
+      const keysB = Object.keys(b);
+      if (keysA.length !== keysB.length) return false;
+      for (const k of keysA) {
+        if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+        if (!deepEqual(a[k], b[k])) return false;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const diffObjectFields = (prevObj, currObj) => {
+    const changes = {};
+    const keys = new Set([
+      ...Object.keys(prevObj || {}),
+      ...Object.keys(currObj || {}),
+    ]);
+    for (const k of keys) {
+      const prevVal = prevObj?.[k];
+      const currVal = currObj?.[k];
+      if (!deepEqual(prevVal, currVal)) {
+        changes[k] = { from: prevVal, to: currVal };
+      }
+    }
+    return changes;
+  };
+
+  const computeDiff = (previousValue, currentValue, rowKeyField = "") => {
+    const added = [];
+    const removed = [];
+    const changed = [];
+
+    if (Array.isArray(previousValue) && Array.isArray(currentValue)) {
+      const areObjects =
+        (previousValue.length > 0 &&
+          typeof previousValue[0] === "object" &&
+          previousValue[0] !== null &&
+          !Array.isArray(previousValue[0])) ||
+        (currentValue.length > 0 &&
+          typeof currentValue[0] === "object" &&
+          currentValue[0] !== null &&
+          !Array.isArray(currentValue[0]));
+
+      if (areObjects && rowKeyField) {
+        const prevMap = new Map();
+        previousValue.forEach((row, idx) => {
+          const rowKey =
+            row && typeof row === "object" && row[rowKeyField] != null
+              ? String(row[rowKeyField])
+              : `__idx_${idx}`;
+          prevMap.set(rowKey, row);
+        });
+
+        const currMap = new Map();
+        currentValue.forEach((row, idx) => {
+          const rowKey =
+            row && typeof row === "object" && row[rowKeyField] != null
+              ? String(row[rowKeyField])
+              : `__idx_${idx}`;
+          currMap.set(rowKey, row);
+        });
+
+        for (const [key, currRow] of currMap.entries()) {
+          if (!prevMap.has(key)) {
+            added.push(currRow);
+          } else {
+            const prevRow = prevMap.get(key);
+            if (!deepEqual(prevRow, currRow)) {
+              changed.push({
+                key,
+                previous: prevRow,
+                current: currRow,
+                changes: diffObjectFields(prevRow, currRow),
+              });
+            }
+          }
+        }
+
+        for (const [key, prevRow] of prevMap.entries()) {
+          if (!currMap.has(key)) {
+            removed.push(prevRow);
+          }
+        }
+      } else if (areObjects) {
+        const maxLen = Math.max(previousValue.length, currentValue.length);
+        for (let i = 0; i < maxLen; i++) {
+          if (i >= previousValue.length) {
+            added.push(currentValue[i]);
+          } else if (i >= currentValue.length) {
+            removed.push(previousValue[i]);
+          } else if (!deepEqual(previousValue[i], currentValue[i])) {
+            changed.push({
+              index: i,
+              previous: previousValue[i],
+              current: currentValue[i],
+              changes: diffObjectFields(previousValue[i], currentValue[i]),
+            });
+          }
+        }
+      } else {
+        // Primitive list diffing
+        const prevCounts = new Map();
+        for (const item of previousValue) {
+          const k = JSON.stringify(item);
+          prevCounts.set(k, (prevCounts.get(k) || 0) + 1);
+        }
+        const currCounts = new Map();
+        for (const item of currentValue) {
+          const k = JSON.stringify(item);
+          currCounts.set(k, (currCounts.get(k) || 0) + 1);
+        }
+
+        const seenCurr = new Map();
+        for (const item of currentValue) {
+          const k = JSON.stringify(item);
+          const countInPrev = prevCounts.get(k) || 0;
+          const seen = (seenCurr.get(k) || 0) + 1;
+          seenCurr.set(k, seen);
+          if (seen > countInPrev) {
+            added.push(item);
+          }
+        }
+
+        const seenPrev = new Map();
+        for (const item of previousValue) {
+          const k = JSON.stringify(item);
+          const countInCurr = currCounts.get(k) || 0;
+          const seen = (seenPrev.get(k) || 0) + 1;
+          seenPrev.set(k, seen);
+          if (seen > countInCurr) {
+            removed.push(item);
+          }
+        }
+      }
+    } else if (
+      previousValue &&
+      currentValue &&
+      typeof previousValue === "object" &&
+      typeof currentValue === "object" &&
+      !Array.isArray(previousValue) &&
+      !Array.isArray(currentValue)
+    ) {
+      const keys = new Set([
+        ...Object.keys(previousValue),
+        ...Object.keys(currentValue),
+      ]);
+      for (const k of keys) {
+        const inPrev = Object.prototype.hasOwnProperty.call(previousValue, k);
+        const inCurr = Object.prototype.hasOwnProperty.call(currentValue, k);
+        if (!inPrev && inCurr) {
+          added.push({ field: k, value: currentValue[k] });
+        } else if (inPrev && !inCurr) {
+          removed.push({ field: k, value: previousValue[k] });
+        } else if (!deepEqual(previousValue[k], currentValue[k])) {
+          changed.push({
+            field: k,
+            from: previousValue[k],
+            to: currentValue[k],
+          });
+        }
+      }
+    } else if (!deepEqual(previousValue, currentValue)) {
+      changed.push({
+        from: previousValue,
+        to: currentValue,
+      });
+    }
+
+    const hasChanged =
+      added.length > 0 || removed.length > 0 || changed.length > 0;
+
+    let summaryText = "No changes detected.";
+    if (hasChanged) {
+      const parts = [];
+      if (changed.length > 0) {
+        const details = changed.slice(0, 5).map((entry) => {
+          if (entry.changes && typeof entry.changes === "object") {
+            const fieldSummary = Object.entries(entry.changes)
+              .map(([f, delta]) => `${f}: ${delta.from} -> ${delta.to}`)
+              .join(", ");
+            const label = entry.key != null ? entry.key : `Row ${entry.index + 1}`;
+            return `${label} (${fieldSummary})`;
+          }
+          if (entry.field) {
+            return `${entry.field}: ${entry.from} -> ${entry.to}`;
+          }
+          return `${entry.from} -> ${entry.to}`;
+        });
+        const suffix =
+          changed.length > 5 ? ` (+${changed.length - 5} more)` : "";
+        parts.push(`${changed.length} changed: ${details.join("; ")}${suffix}`);
+      }
+      if (added.length > 0) {
+        parts.push(`${added.length} added`);
+      }
+      if (removed.length > 0) {
+        parts.push(`${removed.length} removed`);
+      }
+      summaryText = parts.join(" | ");
+    }
+
+    return {
+      hasChanged,
+      isFirstRun: false,
+      added,
+      removed,
+      changed,
+      summaryText,
+    };
+  };
+
+  const compareDiff = (current, context) => {
+    const rawCurrent = current.data?.config?.current_value?.value;
+    const rawKey = current.data?.config?.storage_key?.value;
+    const rawRowKeyField = current.data?.config?.row_key_field?.value ?? "";
+    const resultVariable =
+      current.data?.config?.result_variable?.value?.trim() || "diff";
+    const ignoreFirstRun =
+      current.data?.config?.ignore_first_run?.value !== false;
+    const autoSave = current.data?.config?.auto_save?.value !== false;
+
+    const storageKey = interpolateVariables(rawKey, context).trim();
+    if (!storageKey) {
+      throw new Error("Baseline Storage Key is required for Compare / Diff");
+    }
+
+    const rowKeyField = interpolateVariables(rawRowKeyField, context).trim();
+
+    let currentValue;
+    if (rawCurrent !== null && typeof rawCurrent === "object") {
+      currentValue = rawCurrent;
+    } else {
+      const varMatch =
+        typeof rawCurrent === "string"
+          ? rawCurrent.match(/^\{\{\s*(.+?)\s*\}\}$/) ||
+            rawCurrent.match(/^\{\s*(.+?)\s*\}$/)
+          : null;
+      const candidatePath = varMatch
+        ? varMatch[1].trim()
+        : typeof rawCurrent === "string"
+          ? rawCurrent.trim()
+          : null;
+
+      if (candidatePath && context.variables.has(candidatePath)) {
+        currentValue = context.variables.get(candidatePath);
+      } else if (candidatePath) {
+        const resolved = resolveVariablePath(candidatePath, context);
+        currentValue =
+          resolved !== undefined
+            ? resolved
+            : interpolateVariables(rawCurrent, context);
+      } else {
+        currentValue = interpolateVariables(rawCurrent, context);
+      }
+
+      if (typeof currentValue === "string") {
+        const trimmedJson = currentValue.trim();
+        if (
+          (trimmedJson.startsWith("[") && trimmedJson.endsWith("]")) ||
+          (trimmedJson.startsWith("{") && trimmedJson.endsWith("}"))
+        ) {
+          try {
+            currentValue = JSON.parse(trimmedJson);
+          } catch {
+            // Keep as plain string if not valid JSON
+          }
+        }
+      }
+    }
+
+    const previousValue = getStorageValue(context.userId, storageKey);
+    let diffResult;
+
+    if (previousValue === undefined) {
+      diffResult = {
+        hasChanged: !ignoreFirstRun,
+        isFirstRun: true,
+        added: ignoreFirstRun
+          ? []
+          : Array.isArray(currentValue)
+            ? currentValue
+            : [currentValue],
+        removed: [],
+        changed: [],
+        summaryText: ignoreFirstRun
+          ? "Initial baseline saved (first run — alerts suppressed)."
+          : "Initial snapshot captured (first run).",
+      };
+      if (autoSave) {
+        setStorageValue(context.userId, storageKey, currentValue);
+      }
+    } else {
+      diffResult = computeDiff(previousValue, currentValue, rowKeyField);
+      if (autoSave && diffResult.hasChanged) {
+        setStorageValue(context.userId, storageKey, currentValue);
+      }
+    }
+
+    context.variables.set(resultVariable, diffResult);
+    context.nodeOutputs.set(current.id, diffResult);
+    return diffResult;
+  };
+
+  const sendNotification = async (current, context) => {
+    const channel = current.data?.config?.channel?.value || "Telegram";
+    const rawChatId = current.data?.config?.chat_id?.value ?? "";
+    const rawMessage = current.data?.config?.message?.value ?? "";
+    const parseMode = current.data?.config?.parse_mode?.value || "Plain Text";
+    const resultVariable =
+      current.data?.config?.result_variable?.value?.trim();
+
+    const message = interpolateVariables(rawMessage, context).trim();
+    if (!message) {
+      throw new Error("Notification message is required for Send Notification");
+    }
+
+    let deliveryResult;
+    if (channel === "Console Log (Dry Run)") {
+      console.log("[NCAP Notification Dry Run]:", message);
+      deliveryResult = {
+        sent: true,
+        dryRun: true,
+        channel,
+        messagePreview: message.slice(0, 200),
+        sentAt: new Date().toISOString(),
+      };
+    } else if (channel === "Telegram") {
+      const userSettings = getUserNotificationSettings(context.userId);
+      const botToken =
+        userSettings.telegramBotToken ||
+        (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+      const chatIdOverride = interpolateVariables(rawChatId, context).trim();
+      const chatId =
+        chatIdOverride ||
+        userSettings.telegramChatId ||
+        (process.env.TELEGRAM_CHAT_ID || "").trim();
+
+      const sender = options.sendTelegram || sendTelegramMessage;
+      const res = await sender({
+        botToken,
+        chatId,
+        text: message,
+        parseMode,
+      });
+
+      deliveryResult = {
+        ...res,
+        messagePreview: message.slice(0, 200),
+      };
+    } else {
+      throw new Error(`Unsupported notification channel: ${channel}`);
+    }
+
+    if (resultVariable) {
+      context.variables.set(resultVariable, deliveryResult);
+    }
+    context.nodeOutputs.set(current.id, deliveryResult);
+    return deliveryResult;
+  };
+
   const caseHandler = {
     start: () => {},
     schedule: (current, context) => {
@@ -586,6 +968,7 @@ async function executionEngine(nodes, edges, options = {}) {
     get_variable: getVariable,
     calculate: calculate,
     format: formatText,
+    compare_diff: compareDiff,
     condition: condition,
     switch: (current, context) => {
       const rawVal = current.data?.config?.check_value?.value ?? "";
@@ -615,7 +998,9 @@ async function executionEngine(nodes, edges, options = {}) {
     extract_data: extractData,
     save_value: saveValue,
     get_value: getValue,
+    send_notification: sendNotification,
   };
+
 
 
   const getNextNode = (current, edges, nodes, selectedHandle) => {

@@ -1,6 +1,6 @@
 import play from '../../assets/play.png'
 import Arr_map from '../Arr_map.jsx'
-function Triggers() {
+function Triggers({ search = "" }) {
 
     const arr = [
         {
@@ -70,7 +70,7 @@ function Triggers() {
     ]
 
     return (
-        <Arr_map arr={arr} Title="TRIGGERS" />
+        <Arr_map arr={arr} Title="TRIGGERS" search={search} />
     )
 }
 

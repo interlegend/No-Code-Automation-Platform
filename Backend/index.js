@@ -33,6 +33,21 @@ import {
   getAllStorageValues,
   deleteStorageValue,
 } from "./database/kvStorage.js";
+import {
+  createExecutionRun,
+  getUserExecutionRuns,
+  getExecutionRun,
+  deleteExecutionRun,
+} from "./database/executionRuns.js";
+import {
+  getUserNotificationSettings,
+  getSanitizedNotificationSettings,
+  upsertUserNotificationSettings,
+} from "./database/userSettings.js";
+import {
+  isValidTelegramBotToken,
+  sendTelegramMessage,
+} from "./notifications/telegram.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
 import {
   SESSION_COOKIE_NAME,
@@ -213,18 +228,87 @@ function createApp(options = {}) {
     requireAuth,
     requireSameOrigin,
     async (req, res) => {
-      const { nodes, edges } = req.body;
+      const { nodes, edges, workflowId: rawWorkflowId, workflowName: rawWorkflowName } =
+        req.body || {};
+      const startedMs = Date.now();
+      const startedAt = new Date(startedMs).toISOString();
+      const runId = randomUUID();
+
+      let verifiedWorkflowId = null;
+      let resolvedWorkflowName =
+        typeof rawWorkflowName === "string" && rawWorkflowName.trim()
+          ? rawWorkflowName.trim()
+          : "Untitled Automation";
+
+      if (typeof rawWorkflowId === "string" && rawWorkflowId.trim()) {
+        const ownedWorkflow = getWorkflow(rawWorkflowId.trim(), req.user.id);
+        if (ownedWorkflow) {
+          verifiedWorkflowId = ownedWorkflow.id;
+          if (!rawWorkflowName || !String(rawWorkflowName).trim()) {
+            resolvedWorkflowName = ownedWorkflow.name;
+          }
+        }
+      }
+
       try {
         const result = await executionEngine(nodes, edges, {
           userId: req.user.id,
+          sendTelegram: options.sendTelegram,
         });
+        const finishedMs = Date.now();
+
+        try {
+          createExecutionRun({
+            id: runId,
+            userId: req.user.id,
+            workflowId: verifiedWorkflowId,
+            workflowName: resolvedWorkflowName,
+            triggerType: "manual",
+            status: "success",
+            executionOrder: result.executionOrder,
+            variables: result.variables,
+            nodeOutputs: result.nodeOutputs,
+            durationMs: finishedMs - startedMs,
+            startedAt,
+            finishedAt: new Date(finishedMs).toISOString(),
+          });
+        } catch (logErr) {
+          console.warn("Could not record execution run:", logErr);
+        }
+
         res.status(200).json({
           status: "ok",
           message: "Graph Successfully executed",
+          runId,
           result: result,
         });
       } catch (err) {
-        res.status(400).json({ status: "error", message: err.message });
+        const finishedMs = Date.now();
+        try {
+          createExecutionRun({
+            id: runId,
+            userId: req.user.id,
+            workflowId: verifiedWorkflowId,
+            workflowName: resolvedWorkflowName,
+            triggerType: "manual",
+            status: "error",
+            errorMessage: err?.message || "Workflow failed",
+            executionOrder: [],
+            variables: {},
+            nodeOutputs: {},
+            durationMs: finishedMs - startedMs,
+            startedAt,
+            finishedAt: new Date(finishedMs).toISOString(),
+          });
+        } catch (logErr) {
+          console.warn("Could not record failed execution run:", logErr);
+        }
+
+        res.status(400).json({
+          status: "error",
+          message: err.message,
+          runId,
+        });
       }
     },
   );
@@ -414,6 +498,175 @@ function createApp(options = {}) {
         res.status(500).json({
           status: "error",
           message: err.message,
+        });
+      }
+    },
+  );
+
+  // PROTECTED USER-SCOPED EXECUTION HISTORY ROUTES
+  app.get("/api/runs", requireAuth, (req, res) => {
+    try {
+      const workflowId =
+        typeof req.query.workflowId === "string" && req.query.workflowId.trim()
+          ? req.query.workflowId.trim()
+          : null;
+      const limit = Number(req.query.limit) || 30;
+      const runs = getUserExecutionRuns(req.user.id, { limit, workflowId });
+      res.status(200).json({
+        status: "ok",
+        runs,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.get("/api/runs/:id", requireAuth, (req, res) => {
+    try {
+      const run = getExecutionRun(req.params.id, req.user.id);
+      if (!run) {
+        return res.status(404).json({
+          status: "error",
+          message: "Execution run not found",
+        });
+      }
+      res.status(200).json({
+        status: "ok",
+        run,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.delete("/api/runs/:id", requireAuth, requireSameOrigin, (req, res) => {
+    try {
+      const result = deleteExecutionRun(req.params.id, req.user.id);
+      if (result.changes === 0) {
+        return res.status(404).json({
+          status: "error",
+          message: "Execution run not found",
+        });
+      }
+      res.status(200).json({
+        status: "ok",
+        message: "Execution run deleted",
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  // PROTECTED USER-SCOPED NOTIFICATION SETTINGS ROUTES (NEVER RETURNS RAW BOT TOKEN)
+  app.get("/api/settings/notifications", requireAuth, (req, res) => {
+    try {
+      const settings = getSanitizedNotificationSettings(req.user.id);
+      res.status(200).json({
+        status: "ok",
+        settings,
+      });
+    } catch (err) {
+      res.status(500).json({
+        status: "error",
+        message: err.message,
+      });
+    }
+  });
+
+  app.put(
+    "/api/settings/notifications",
+    requireAuth,
+    requireSameOrigin,
+    (req, res) => {
+      try {
+        const { telegramBotToken, telegramChatId, clearToken } = req.body || {};
+
+        if (
+          !clearToken &&
+          typeof telegramBotToken === "string" &&
+          telegramBotToken.trim() !== "" &&
+          !isValidTelegramBotToken(telegramBotToken)
+        ) {
+          return res.status(400).json({
+            status: "error",
+            message:
+              "Invalid Telegram Bot Token format. Expected format from @BotFather (e.g. 123456789:ABCdef...).",
+          });
+        }
+
+        const settings = upsertUserNotificationSettings(req.user.id, {
+          telegramBotToken:
+            typeof telegramBotToken === "string" ? telegramBotToken : undefined,
+          telegramChatId:
+            typeof telegramChatId === "string" ? telegramChatId : undefined,
+          clearToken: Boolean(clearToken),
+        });
+
+        res.status(200).json({
+          status: "ok",
+          message: "Notification settings saved",
+          settings,
+        });
+      } catch (err) {
+        res.status(500).json({
+          status: "error",
+          message: err.message,
+        });
+      }
+    },
+  );
+
+  app.post(
+    "/api/settings/notifications/test",
+    requireAuth,
+    requireSameOrigin,
+    async (req, res) => {
+      try {
+        const saved = getUserNotificationSettings(req.user.id);
+        const bodyToken =
+          typeof req.body?.telegramBotToken === "string"
+            ? req.body.telegramBotToken.trim()
+            : "";
+        const bodyChatId =
+          typeof req.body?.telegramChatId === "string"
+            ? req.body.telegramChatId.trim()
+            : "";
+
+        const botToken =
+          bodyToken ||
+          saved.telegramBotToken ||
+          (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+        const chatId =
+          bodyChatId ||
+          saved.telegramChatId ||
+          (process.env.TELEGRAM_CHAT_ID || "").trim();
+
+        const sender = options.sendTelegram || sendTelegramMessage;
+        const delivery = await sender({
+          botToken,
+          chatId,
+          text: "✅ NCAP test notification: Your Telegram Bot connection is working!",
+          parseMode: "Plain Text",
+        });
+
+        res.status(200).json({
+          status: "ok",
+          message: "Test notification sent to Telegram",
+          delivery,
+        });
+      } catch (err) {
+        res.status(400).json({
+          status: "error",
+          message: err.message || "Failed to send test notification",
         });
       }
     },

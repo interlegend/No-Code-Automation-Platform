@@ -1,6 +1,6 @@
 import play from '../../assets/play.png'
 import Arr_map from '../Arr_map.jsx'
-function Flow() {
+function Flow({ search = "" }) {
 
     const arr = [
         {
@@ -61,7 +61,7 @@ function Flow() {
         }
     ]
     return (
-        <Arr_map arr={arr} Title="FLOW" />
+        <Arr_map arr={arr} Title="FLOW" search={search} />
     )
 }
 

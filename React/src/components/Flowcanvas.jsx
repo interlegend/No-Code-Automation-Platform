@@ -7,6 +7,7 @@ import Browser_nodes from './nodes/Browser_nodes.jsx';
 import Flow_nodes from './nodes/Flow_nodes.jsx';
 import Data_nodes from './nodes/Data_nodes.jsx';
 import Storage_nodes from './nodes/Storage_nodes.jsx';
+import Notify_nodes from './nodes/Notify_nodes.jsx';
 
 
 const nodeTypes = {
@@ -43,10 +44,14 @@ const nodeTypes = {
     get_variable: Data_nodes,
     calculate: Data_nodes,
     format: Data_nodes,
+    compare_diff: Data_nodes,
 
     // Storage
     save_value: Storage_nodes,
     get_value: Storage_nodes,
+
+    // Notify
+    send_notification: Notify_nodes,
 };
 
 function Flowcanvas({

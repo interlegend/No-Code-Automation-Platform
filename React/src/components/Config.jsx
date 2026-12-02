@@ -64,6 +64,14 @@ function Config({ selectedNode, setSelectedNode, setNodes }) {
                                 {field.helpText || field.label || key}
                             </span>
                         </label>
+                    ) : field.type === "textarea" ? (
+                        <textarea
+                            rows={4}
+                            value={field.value ?? ""}
+                            onChange={(e) => updateFieldValue(key, e.target.value)}
+                            className="p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 outline-none resize-y text-sm"
+                            placeholder={`Enter ${field.label || key}...`}
+                        />
                     ) : (
                         <input
                             type={field.type || "text"}

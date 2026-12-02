@@ -1,6 +1,6 @@
 import play from '../../assets/play.png'
 import Arr_map from '../Arr_map.jsx'
-function Logic() {
+function Logic({ search = "" }) {
     const arr = [
         {
             type: "condition",
@@ -73,7 +73,7 @@ function Logic() {
         }
     ]
     return (
-        <Arr_map arr={arr} Title="LOGIC" />
+        <Arr_map arr={arr} Title="LOGIC" search={search} />
     )
 }
 

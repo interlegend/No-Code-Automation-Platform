@@ -6,6 +6,7 @@ import Flow from "../components/node-category/Flow.jsx";
 import Logic from "../components/node-category/Logic.jsx";
 import Data from "../components/node-category/Data.jsx";
 import Storage from "../components/node-category/Storage.jsx";
+import Notify from "../components/node-category/Notify.jsx";
 import Flowcanvas from "../components/Flowcanvas.jsx";
 import Config from "../components/Config.jsx";
 import Execution_results from "../components/Execution_results.jsx";
@@ -19,10 +20,11 @@ import { ReactFlowProvider, useNodesState, useEdgesState } from "@xyflow/react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-function Create_Automation({ search, setsearch }) {
+function Create_Automation() {
   const [searchParams] = useSearchParams();
   const requestedWorkflowId = searchParams.get("workflowId");
 
+  const [blockSearch, setBlockSearch] = useState("");
   const [showResults, setShowResults] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState(
     requestedWorkflowId ? [] : INITIAL_TEST_NODES,
@@ -122,24 +124,25 @@ function Create_Automation({ search, setsearch }) {
               <div className="text-gray-500">Drag onto canvas to connect</div>
             </div>
             <div className="py-1 px-2 border border-gray-200 rounded-2xl bg-amber-100 text-amber-700">
-              23 Blocks
+              26 Blocks
             </div>
           </div>
           <div className="w-full p-4 border border-gray-200">
             <Searchbar
-              Search={search}
-              onSearch={setsearch}
+              Search={blockSearch}
+              onSearch={setBlockSearch}
               Placeholder="Search blocks.."
               className="h-12 w-full outline-none"
             />
           </div>
-          <div className="overflow-y-auto flex-1 space-y-10">
-            <Triggers />
-            <Browser />
-            <Logic />
-            <Flow />
-            <Data />
-            <Storage />
+          <div className="overflow-y-auto flex-1 space-y-10 pb-6">
+            <Triggers search={blockSearch} />
+            <Browser search={blockSearch} />
+            <Logic search={blockSearch} />
+            <Flow search={blockSearch} />
+            <Data search={blockSearch} />
+            <Storage search={blockSearch} />
+            <Notify search={blockSearch} />
           </div>
         </div>
         <div className="bg-slate-200 border border-gray-300 flex-1 min-w-0 h-full">
