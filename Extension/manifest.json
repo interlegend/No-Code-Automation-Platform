@@ -21,7 +21,10 @@
         "https://ais-dev-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
         "https://ais-pre-ab7tzwfefvoxjozdju4hto-587807276410.asia-southeast1.run.app/*",
         "http://localhost/*",
-        "http://127.0.0.1/*"
+        "http://127.0.0.1/*",
+        "http://127.0.0.1:8787/*",
+        "http://127.0.0.1:8788/*",
+        "http://127.0.0.1:8789/*"
       ],
       "js": ["bridgeContent.js"],
       "all_frames": true,

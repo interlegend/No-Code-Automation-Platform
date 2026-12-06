@@ -39,6 +39,14 @@ function Nav() {
         >
           Templates
         </Link>
+        {user && (
+          <Link
+            to="/admin"
+            className="cursor-pointer px-3 py-1.5 text-sm font-medium hover:text-purple-600 bg-white rounded-2xl whitespace-nowrap"
+          >
+            Admin
+          </Link>
+        )}
       </div>
       <div className="flex items-center gap-3 shrink-0">
         {user ? (

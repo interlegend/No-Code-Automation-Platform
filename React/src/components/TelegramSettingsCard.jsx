@@ -181,10 +181,11 @@ function TelegramSettingsCard({ onClose = null, onSaved = null }) {
         throw new Error(data.message || "Could not detect Chat ID");
       }
 
-      setChatIdInput(data.chatId);
+      const detectedChatId = data.chatId || data.chatIds?.[0] || "";
+      setChatIdInput(detectedChatId);
       setFeedback({
         type: "success",
-        message: `Detected Chat ID ${data.chatId}${data.label ? ` (${data.label})` : ""}. Click "Save Settings" to store it.`,
+        message: `Detected Chat ID ${detectedChatId}${data.label ? ` (${data.label})` : ""}. Click "Save Settings" to store it.`,
       });
     } catch (err) {
       setFeedback({

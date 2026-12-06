@@ -1,0 +1,5 @@
+UPDATE users
+SET password_hash = 'ncap_test_salt:c488c6e553d76a9d9b27a6fbf991094f8c5bae448098920e94b42736e9fcfc6ace5698976f9b0d53b384c88cbc03eb4aab0a8aa3dee5570672119e11d32cfd22'
+WHERE id = 'usr_test_default'
+  AND email = 'test@ncap.app'
+  AND password_hash = 'ncap_test_salt:d9e3e3c4c8b3e5f2a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f';

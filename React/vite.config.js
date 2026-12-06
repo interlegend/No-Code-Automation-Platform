@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { cloudflare } from '@cloudflare/vite-plugin'
 
 const backendTarget = process.env.VITE_BACKEND_URL || 'http://localhost:3001'
 
@@ -8,6 +9,7 @@ export default defineConfig({
   plugins: [
     tailwindcss(),
     react(),
+    cloudflare(),
   ],
   server: {
     host: '0.0.0.0',

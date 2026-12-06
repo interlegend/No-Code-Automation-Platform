@@ -1,0 +1,23 @@
+name = "ncap"
+main = "worker/index.js"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Frontend assets served via Cloudflare Workers static assets
+[assets]
+directory = "React/dist"
+binding = "ASSETS"
+
+# D1 Database binding
+[[d1_databases]]
+binding = "DB"
+database_name = "ncap-db"
+database_id = "a3f9a106-8da6-438e-b453-01f67e7630ae"
+
+# Environment variables (set via wrangler secret put or .dev.vars)
+[vars]
+NODE_ENV = "development"
+
+# Fixed dev server port
+[dev]
+port = 8787
