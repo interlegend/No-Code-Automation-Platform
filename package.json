@@ -1,0 +1,16 @@
+{
+  "name": "no-code-automation-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cross-env PORT=3001 VITE_PORT=3000 concurrently --kill-others --names backend,frontend \"npm run start\" \"npm --prefix React run dev\"",
+    "start": "node Backend/index.js",
+    "build": "npm --prefix React run build",
+    "lint": "cd React && ./node_modules/.bin/oxlint"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "cross-env": "^10.1.0"
+  }
+}
