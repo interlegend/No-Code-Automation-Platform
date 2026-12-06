@@ -3,6 +3,7 @@ console.log("Final Form Bridge initialized!");
 const SCHEDULE_ALARM_PREFIX = "ncap_schedule_";
 const STORAGE_KEY_CONFIG = "ncap_scheduler_config";
 let activeBackgroundPollCount = 0;
+let commandPollStop = false;
 
 chrome.runtime.onInstalled.addListener(() => {
   console.log("Final Form Bridge successfully installed!");
@@ -383,7 +384,65 @@ async function refreshSchedulesFromBackend() {
   return await syncScheduleAlarms(schedules);
 }
 
-async function runScheduledWorkflowInBackground(workflowId) {
+async function startCommandPollLoop() {
+  const stored = await chrome.storage.local.get([STORAGE_KEY_CONFIG]);
+  const cfg = stored?.[STORAGE_KEY_CONFIG];
+  if (!cfg?.apiBaseUrl || !cfg?.token) {
+    console.warn("Command poll skipped: NCAP extension config missing.");
+    return;
+  }
+
+  const baseUrl = cfg.apiBaseUrl.replace(/\/+$/, "");
+  const headers = {
+    Authorization: `Bearer ${cfg.token}`,
+    "Content-Type": "application/json",
+    "X-Requested-With": "NCAP",
+  };
+
+  console.log("NCAP command poll loop started for manual/demo runs");
+
+  const pollLoop = async () => {
+    while (!commandPollStop) {
+      try {
+        const res = await fetch(`${baseUrl}/browser/commands/next`, {
+          headers: { Authorization: `Bearer ${cfg.token}` },
+        });
+        if (res.status === 401) {
+          commandPollStop = true;
+          break;
+        }
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          if (data.command) {
+            let report;
+            try {
+              report = await handleBrowserCommand(data.command);
+            } catch (cmdErr) {
+              report = {
+                commandId: data.command.id,
+                status: "error",
+                result: null,
+                error: cmdErr?.message || "Browser command failed",
+              };
+            }
+            await fetch(`${baseUrl}/browser/commands/${data.command.id}/result`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(report),
+            });
+            continue;
+          }
+        }
+      } catch (err) {
+        console.warn("Command poll error:", err?.message);
+      }
+      await sleep(350);
+    }
+    console.log("NCAP command poll loop stopped");
+  };
+
+  pollLoop().catch((err) => console.warn("Command poll loop crashed:", err));
+}
   const stored = await chrome.storage.local.get([STORAGE_KEY_CONFIG]);
   const cfg = stored?.[STORAGE_KEY_CONFIG];
   if (!cfg?.apiBaseUrl || !cfg?.token) {
@@ -638,6 +697,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             updatedAt: Date.now(),
           },
         });
+        // Start continuous command polling for manual/demo runs
+        commandPollStop = false;
+        startCommandPollLoop();
       }
       const alarmCount = await syncScheduleAlarms(schedules);
       sendResponse({ ok: true, alarmCount });
