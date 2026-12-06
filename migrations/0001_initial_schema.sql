@@ -99,6 +99,22 @@ CREATE INDEX IF NOT EXISTS idx_kv_storage_user_key ON kv_storage(user_id, key);
 CREATE INDEX IF NOT EXISTS idx_execution_runs_user_started ON execution_runs(user_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_schedules_user_workflow ON schedules(user_id, workflow_id);
 
+-- Browser Commands table (for browser automation queue)
+CREATE TABLE IF NOT EXISTS browser_commands (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  command_type TEXT NOT NULL,
+  command_data TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result_data TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  completed_at TEXT,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_browser_commands_user_status ON browser_commands(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_browser_commands_created ON browser_commands(created_at);
+
 -- Seed default test user: test@ncap.app / Password123!
 -- Password hash generated with: scrypt("Password123!", "ncap_test_salt", 64).toString("hex")
 -- Result: ncap_test_salt:c488c6e553d76a9d9b27a6fbf991094f8c5bae448098920e94b42736e9fcfc6ace5698976f9b0d53b384c88cbc03eb4aab0a8aa3dee5570672119e11d32cfd22
