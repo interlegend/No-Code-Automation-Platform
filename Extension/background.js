@@ -443,6 +443,8 @@ async function startCommandPollLoop() {
 
   pollLoop().catch((err) => console.warn("Command poll loop crashed:", err));
 }
+
+async function runScheduledWorkflowInBackground(workflowId) {
   const stored = await chrome.storage.local.get([STORAGE_KEY_CONFIG]);
   const cfg = stored?.[STORAGE_KEY_CONFIG];
   if (!cfg?.apiBaseUrl || !cfg?.token) {
