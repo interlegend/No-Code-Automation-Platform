@@ -1,0 +1,15 @@
+I have 5 SaaS ideas for the Education sector from NELL's SaaS Idea Generator. Please rate each on all relevant aspects (market potential, revenue potential, competition, technical feasibility, scalability, time to market, defensibility/moat, team requirements, capital efficiency, exit potential). Provide a detailed analysis with scores (1-10) for each aspect and an overall ranking.
+
+The 5 ideas are:
+
+1. TEACHERLAYER - "One action list from every tool teachers use daily. Unified dashboard for LMS, grading, attendance, parent communication, and lesson planning. Reduces teacher admin time by 10+ hours/week."
+
+2. GAPSPRINT - "Daily 15-minute AI sessions targeting individual student learning gaps. Micro-interventions during advisory/homeroom. Real-time mastery tracking for teachers."
+
+3. ASSIGNSHIFT - "AI-resistant assignment formats. Dynamic question generation that prevents copy-paste/AI cheating. Auto-graded with plagiarism detection built-in."
+
+4. SKILLPULSE PD - "Personalized 10-minute AI training pulses for teachers. Micro-learning during prep periods. Adaptive content based on classroom data and teacher goals."
+
+5. RENEWIQ - "Ranked renewal recommendations for edtech subscriptions. Analyzes usage, outcomes, and teacher feedback to predict which tools districts should renew or cut."
+
+Please rate each idea on a 1-10 scale for: Market Size, Revenue Potential, Competitive Landscape, Technical Feasibility, Scalability, Time to Market, Defensibility/Moat, Team Requirements, Capital Efficiency, Exit Potential. Then provide an overall weighted score and final ranking from 1-5.
