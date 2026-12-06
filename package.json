@@ -7,6 +7,7 @@
     "dev": "cross-env PORT=3001 VITE_PORT=3000 concurrently --kill-others --names backend,frontend \"npm run start\" \"npm --prefix React run dev\"",
     "start": "node Backend/index.js",
     "build": "npm --prefix React run build",
+    "postinstall": "npm --prefix React install",
     "lint": "cd React && ./node_modules/.bin/oxlint"
   },
   "devDependencies": {
