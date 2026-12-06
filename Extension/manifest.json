@@ -6,10 +6,7 @@
 
   "permissions": ["tabs", "scripting", "alarms", "storage", "notifications"],
 
-  "host_permissions": [
-    "http://*/*",
-    "https://*/*"
-  ],
+  "host_permissions": ["http://*/*", "https://*/*"],
 
   "background": {
     "service_worker": "background.js"
@@ -24,7 +21,8 @@
         "http://127.0.0.1/*",
         "http://127.0.0.1:8787/*",
         "http://127.0.0.1:8788/*",
-        "http://127.0.0.1:8789/*"
+        "http://127.0.0.1:8789/*",
+        "https://ncap.sakthi3738.workers.dev/*"
       ],
       "js": ["bridgeContent.js"],
       "all_frames": true,
