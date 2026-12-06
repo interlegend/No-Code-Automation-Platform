@@ -10,6 +10,10 @@
     "postinstall": "npm --prefix React install",
     "lint": "cd React && ./node_modules/.bin/oxlint"
   },
+  "dependencies": {
+    "express": "^5.3.0",
+    "cors": "^2.8.6"
+  },
   "devDependencies": {
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0"
