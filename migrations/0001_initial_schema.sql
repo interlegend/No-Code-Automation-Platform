@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS browser_commands (
   expires_at INTEGER,
   status TEXT NOT NULL DEFAULT 'pending',
   result_data TEXT,
+  result_json TEXT,
+  error_message TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
   command_type TEXT,

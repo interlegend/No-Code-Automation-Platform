@@ -20,7 +20,7 @@ export function addAdminRoutes({ app, getDB, requireAuth, requireSameOrigin }) {
       const database = await getDB(req.env);
       if (!database) return res.status(503).json({ status: "error", message: "Database not available" });
       const { table } = req.params;
-      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings'];
+      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings', 'browser_commands'];
       if (!allowed.includes(table)) return res.status(400).json({ status: "error", message: "Invalid table" });
       
       const schema = await database.all(`PRAGMA table_info(${table})`);
@@ -37,7 +37,7 @@ export function addAdminRoutes({ app, getDB, requireAuth, requireSameOrigin }) {
       const database = await getDB(req.env);
       if (!database) return res.status(503).json({ status: "error", message: "Database not available" });
       const { table } = req.params;
-      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings'];
+      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings', 'browser_commands'];
       if (!allowed.includes(table)) return res.status(400).json({ status: "error", message: "Invalid table" });
 
       const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -86,7 +86,7 @@ export function addAdminRoutes({ app, getDB, requireAuth, requireSameOrigin }) {
       const database = await getDB(req.env);
       if (!database) return res.status(503).json({ status: "error", message: "Database not available" });
       const { table, id } = req.params;
-      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings'];
+      const allowed = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings', 'browser_commands'];
       if (!allowed.includes(table)) return res.status(400).json({ status: "error", message: "Invalid table" });
 
       const pkColumn = table === 'users' ? 'id' : 
@@ -136,7 +136,7 @@ export function addAdminRoutes({ app, getDB, requireAuth, requireSameOrigin }) {
       if (!database) return res.status(503).json({ status: "error", message: "Database not available" });
 
       const stats = {};
-      const tables = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings'];
+      const tables = ['users', 'workflows', 'sessions', 'execution_runs', 'schedules', 'kv_storage', 'user_settings', 'browser_commands'];
       
       for (const table of tables) {
         try {
