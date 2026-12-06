@@ -28185,8 +28185,8 @@ function createBrowserCommandsModule(db) {
       };
       await db.run(`DELETE FROM browser_commands WHERE expires_at <= ?`, [now]);
       await db.run(
-        `INSERT INTO browser_commands (id, user_id, action, payload_json, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO browser_commands (id, user_id, action, payload_json, expires_at, status)
+         VALUES (?, ?, ?, ?, ?, 'queued')`,
         [command.id, String(userId), command.action, JSON.stringify(payload), now + 12e4]
       );
       return command;
@@ -28205,7 +28205,7 @@ function createBrowserCommandsModule(db) {
         if (!row) return null;
         const claimed = await db.run(
           `UPDATE browser_commands
-           SET status = 'processing', claimed_at = CURRENT_TIMESTAMP
+           SET status = 'processing'
            WHERE id = ? AND user_id = ? AND status = 'queued'`,
           [row.id, String(userId)]
         );
