@@ -3,7 +3,7 @@
 **Environment:** PowerShell 5.1 on Windows 11  
 **Date Established:** 2026-12-05
 
----
+----
 
 ## Core Rules
 
