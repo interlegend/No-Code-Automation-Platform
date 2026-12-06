@@ -103,12 +103,15 @@ CREATE INDEX IF NOT EXISTS idx_schedules_user_workflow ON schedules(user_id, wor
 CREATE TABLE IF NOT EXISTS browser_commands (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  command_type TEXT NOT NULL,
-  command_data TEXT NOT NULL,
+  action TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  expires_at INTEGER,
   status TEXT NOT NULL DEFAULT 'pending',
   result_data TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
+  command_type TEXT,
+  command_data TEXT,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
